@@ -23,10 +23,17 @@ struct Shape {
                std::numeric_limits<int>::max() / kTile;
   }
   int Routes() const { return tokens * top_k; }
-  int Tile() const { return tokens == 1 ? 1 : kTile; }
+
+  // With at most one route per expert on average, avoid packing sparse tiles.
+  bool Direct() const { return Routes() <= experts; }
+
+  int Tile() const { return Direct() ? 1 : kTile; }
+
   int Blocks() const {
-    if (tokens == 1) return top_k;
-    return (Routes() + kTile - 1) / kTile + std::min(experts, Routes()) - 1;
+    if (Direct()) return Routes();
+    // The first block costs one route per active expert. Every additional
+    // block needs at least another full tile of routes.
+    return experts + (Routes() - experts) / kTile;
   }
 };
 
@@ -47,12 +54,16 @@ struct Workspace {
   Workspace(char* base, Shape shape) {
     const size_t blocks = shape.Blocks();
     const size_t slots = blocks * shape.Tile();
-    counts = Reserve<int>(base, bytes, shape.experts);
-    offsets = Reserve<int>(base, bytes, shape.experts);
-    block_experts = Reserve<int>(base, bytes, blocks);
-    packed_routes = Reserve<int>(base, bytes, slots);
-    route_to_slot = Reserve<int>(base, bytes, shape.Routes());
-    packed_input = Reserve<uint16_t>(base, bytes, slots * shape.hidden);
+    counts = offsets = block_experts = packed_routes = route_to_slot = nullptr;
+    packed_input = nullptr;
+    if (!shape.Direct()) {
+      counts = Reserve<int>(base, bytes, shape.experts);
+      offsets = Reserve<int>(base, bytes, shape.experts);
+      block_experts = Reserve<int>(base, bytes, blocks);
+      packed_routes = Reserve<int>(base, bytes, slots);
+      route_to_slot = Reserve<int>(base, bytes, shape.Routes());
+      packed_input = Reserve<uint16_t>(base, bytes, slots * shape.hidden);
+    }
     gate_up = Reserve<uint16_t>(base, bytes, slots * shape.intermediate * 2);
     activated = Reserve<uint16_t>(base, bytes, slots * shape.intermediate);
     down = Reserve<uint16_t>(base, bytes, slots * shape.hidden);

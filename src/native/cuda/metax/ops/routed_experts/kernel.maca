@@ -13,13 +13,15 @@ __device__ inline uint16_t Pack(float value) {
   return static_cast<uint16_t>((bits + 0x7fffU + ((bits >> 16) & 1U)) >> 16);
 }
 
+// Each route reserves a unique row within its expert. The order within an
+// expert is immaterial because Combine reads the original top-k order.
 static __global__ void CountRoutes(const int* ids, int routes, int experts,
-                                   int* counts) {
-  const int expert = blockIdx.x * blockDim.x + threadIdx.x;
-  if (expert >= experts) return;
-  int count = 0;
-  for (int route = 0; route < routes; ++route) count += ids[route] == expert;
-  counts[expert] = count;
+                                   int* counts, int* route_to_slot) {
+  const int route = blockIdx.x * blockDim.x + threadIdx.x;
+  if (route >= routes) return;
+  const int expert = ids[route];
+  if (expert < 0 || expert >= experts) return;
+  route_to_slot[route] = atomicAdd(counts + expert, 1);
 }
 
 static __global__ void BuildOffsets(const int* counts, int experts,
@@ -31,23 +33,17 @@ static __global__ void BuildOffsets(const int* counts, int experts,
   }
 }
 
-static __global__ void AssignSlots(const int* ids, const int* counts,
-                                   const int* offsets, int routes, int experts,
-                                   int* block_experts, int* packed_routes,
-                                   int* route_to_slot) {
-  const int expert = blockIdx.x * blockDim.x + threadIdx.x;
-  if (expert >= experts || counts[expert] == 0) return;
-  const int first = offsets[expert];
-  const int blocks = (counts[expert] + kTile - 1) / kTile;
-  for (int block = first; block < first + blocks; ++block)
-    block_experts[block] = expert;
-  int slot = first * kTile;
-  for (int route = 0; route < routes; ++route) {
-    if (ids[route] == expert) {
-      packed_routes[slot] = route;
-      route_to_slot[route] = slot++;
-    }
-  }
+static __global__ void AssignSlots(const int* ids, const int* offsets,
+                                   int routes, int experts, int* block_experts,
+                                   int* packed_routes, int* route_to_slot) {
+  const int route = blockIdx.x * blockDim.x + threadIdx.x;
+  if (route >= routes) return;
+  const int expert = ids[route];
+  if (expert < 0 || expert >= experts) return;
+  const int slot = offsets[expert] * kTile + route_to_slot[route];
+  if (slot % kTile == 0) block_experts[slot / kTile] = expert;
+  packed_routes[slot] = route;
+  route_to_slot[route] = slot;
 }
 
 static __global__ void PackInput(const uint16_t* input,
@@ -63,7 +59,7 @@ static __global__ void PackInput(const uint16_t* input,
 }
 
 static __global__ void SetPointers(const int* block_experts, int blocks,
-                                   int tile, int experts, bool shared_input,
+                                   int tile, int experts, int routes_per_input,
                                    int in, int out, const uint16_t* weights,
                                    const uint16_t* input, uint16_t* output,
                                    const void** a, const void** b, void** c) {
@@ -73,7 +69,9 @@ static __global__ void SetPointers(const int* block_experts, int blocks,
   const int expert = (id < 0 || id >= experts) ? 0 : id;
   a[block] = weights + static_cast<size_t>(expert) * in * out;
   b[block] =
-      input + (shared_input ? 0 : static_cast<size_t>(block) * tile * in);
+      input + (static_cast<size_t>(routes_per_input ? block / routes_per_input
+                                                    : block * tile) *
+               in);
   c[block] = output + static_cast<size_t>(block) * tile * out;
 }
 
@@ -115,12 +113,12 @@ static __global__ void Combine(const uint16_t* down, const int* route_to_slot,
 
 inline mcblasStatus_t Project(mcblasHandle_t blas, mcStream_t stream,
                               int blocks, int tile, int experts,
-                              const int* block_experts, bool shared_input,
+                              const int* block_experts, int routes_per_input,
                               int in, int out, const uint16_t* weights,
                               const uint16_t* input, uint16_t* output,
                               const Workspace& ws) {
   SetPointers<<<(blocks + kThreads - 1) / kThreads, kThreads, 0, stream>>>(
-      block_experts, blocks, tile, experts, shared_input, in, out, weights,
+      block_experts, blocks, tile, experts, routes_per_input, in, out, weights,
       input, output, ws.a, ws.b, ws.c);
   if (mcGetLastError() != mcSuccess) return MCBLAS_STATUS_EXECUTION_FAILED;
   const float alpha = 1.0f, beta = 0.0f;
@@ -144,19 +142,21 @@ int Forward(mcblasHandle_t blas, mcStream_t stream, const uint16_t* input,
   const int slots = blocks * shape.Tile();
   const int* block_experts = ids;
   const uint16_t* packed_input = input;
-  if (tokens > 1) {
-    if (mcMemsetAsync(ws.block_experts, 0xff, blocks * sizeof(int), stream) !=
+  if (!shape.Direct()) {
+    if (mcMemsetAsync(ws.counts, 0, experts * sizeof(int), stream) !=
+            mcSuccess ||
+        mcMemsetAsync(ws.block_experts, 0xff, blocks * sizeof(int), stream) !=
             mcSuccess ||
         mcMemsetAsync(ws.packed_routes, 0xff, slots * sizeof(int), stream) !=
             mcSuccess) {
       return MCBLAS_STATUS_EXECUTION_FAILED;
     }
-    const int expert_grid = (experts + kThreads - 1) / kThreads;
-    CountRoutes<<<expert_grid, kThreads, 0, stream>>>(ids, shape.Routes(),
-                                                      experts, ws.counts);
+    const int route_grid = (shape.Routes() + kThreads - 1) / kThreads;
+    CountRoutes<<<route_grid, kThreads, 0, stream>>>(
+        ids, shape.Routes(), experts, ws.counts, ws.route_to_slot);
     BuildOffsets<<<1, 1, 0, stream>>>(ws.counts, experts, ws.offsets);
-    AssignSlots<<<expert_grid, kThreads, 0, stream>>>(
-        ids, ws.counts, ws.offsets, shape.Routes(), experts, ws.block_experts,
+    AssignSlots<<<route_grid, kThreads, 0, stream>>>(
+        ids, ws.offsets, shape.Routes(), experts, ws.block_experts,
         ws.packed_routes, ws.route_to_slot);
     PackInput<<<slots, kThreads, 0, stream>>>(input, ws.packed_routes, hidden,
                                               top_k, ws.packed_input);
@@ -165,19 +165,17 @@ int Forward(mcblasHandle_t blas, mcStream_t stream, const uint16_t* input,
     packed_input = ws.packed_input;
   }
   status = Project(blas, stream, blocks, shape.Tile(), experts, block_experts,
-                   tokens == 1, hidden, 2 * intermediate, gate_up, packed_input,
-                   ws.gate_up, ws);
+                   shape.Direct() ? top_k : 0, hidden, 2 * intermediate,
+                   gate_up, packed_input, ws.gate_up, ws);
   if (status != MCBLAS_STATUS_SUCCESS) return status;
   Activate<<<slots, kThreads, 0, stream>>>(ws.gate_up, intermediate,
                                            ws.activated);
   if (mcGetLastError() != mcSuccess) return MCBLAS_STATUS_EXECUTION_FAILED;
-  status =
-      Project(blas, stream, blocks, shape.Tile(), experts, block_experts, false,
-              intermediate, hidden, down, ws.activated, ws.down, ws);
+  status = Project(blas, stream, blocks, shape.Tile(), experts, block_experts,
+                   0, intermediate, hidden, down, ws.activated, ws.down, ws);
   if (status != MCBLAS_STATUS_SUCCESS) return status;
   Combine<<<tokens, kThreads, 0, stream>>>(
-      ws.down, tokens == 1 ? nullptr : ws.route_to_slot, ids, experts, scores,
-      top_k, hidden, output);
+      ws.down, ws.route_to_slot, ids, experts, scores, top_k, hidden, output);
   return mcGetLastError() == mcSuccess ? MCBLAS_STATUS_SUCCESS
                                        : MCBLAS_STATUS_EXECUTION_FAILED;
 }
