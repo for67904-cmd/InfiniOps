@@ -3,7 +3,6 @@
 
 #ifdef __cplusplus
 #include <infini/operator_call_instantiations.h>
-#include <infini/ops/paged_cache_layout.h>
 #endif
 
 #endif  // INFINI_OPS_H_
