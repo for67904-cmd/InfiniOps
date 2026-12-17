@@ -5,6 +5,58 @@ import torch
 from tests.utils import cuda_family_platform, get_stream, randn_strided
 
 
+@pytest.mark.parametrize("heads,dim", [(1, 256), (2, 512), (16, 256), (4, 512)])
+def test_static_decode_graph_updates_slot(heads, dim, device, implementation_index):
+    if device != "cuda" or cuda_family_platform(
+        infini.ops.ReshapeAndCacheFlash
+    ) not in ("mars", "metax"):
+        pytest.skip("Requires Mars or MetaX torch graph support")
+
+    # Gemma 4 stores [2, row, head, position, dim]. Pass strided views
+    # of the two halves, then change the slot without changing its address.
+    cache = torch.zeros((2, 1, heads, 1280, dim), dtype=torch.bfloat16, device=device)
+    kc, vc = cache.permute(0, 1, 3, 2, 4).unbind(0)
+    key = torch.randn((1, heads, dim), dtype=cache.dtype, device=device)
+    value = torch.randn_like(key)
+    slots = torch.zeros(1, dtype=torch.int64, device=device)
+    scale = torch.ones(1, dtype=torch.float32, device=device)
+
+    def invoke():
+        infini.ops.reshape_and_cache_flash(
+            key,
+            value,
+            slots,
+            scale,
+            scale,
+            "auto",
+            kc,
+            vc,
+            implementation_index=implementation_index,
+            stream=get_stream(key.device),
+        )
+
+    stream = torch.cuda.Stream()
+    stream.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(stream):
+        invoke()
+    stream.synchronize()
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph, stream=stream):
+        invoke()
+
+    cache.zero_()
+    expected = torch.zeros_like(cache)
+    for pos in (0, 511, 512, 1023, 1024, 1279, 1, -1):
+        slots.fill_(pos)
+        key.normal_()
+        value.normal_()
+        graph.replay()
+        if pos >= 0:
+            expected[0, :, :, pos, :] = key
+            expected[1, :, :, pos, :] = value
+        torch.testing.assert_close(cache, expected, rtol=0, atol=0)
+
+
 @pytest.mark.parametrize("per_head_scale", (False, True))
 @pytest.mark.parametrize("cache_layout", ("NHD", "HND"))
 @pytest.mark.parametrize("padded_source", (False, True))
