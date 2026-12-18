@@ -19,6 +19,30 @@ def _load_generator_module():
     return module
 
 
+def test_shared_validation_calls_are_not_parsed_as_constructors(monkeypatch, tmp_path):
+    module = _load_generator_module()
+    header = tmp_path / "cross_entropy.h"
+    header.write_text(
+        """
+class CrossEntropy : public Operator<CrossEntropy> {
+ public:
+  explicit CrossEntropy(const Tensor input, Tensor out) {
+    ValidateCrossEntropy(input, out);
+  }
+  virtual void operator()(const Tensor input, Tensor out) const = 0;
+};
+"""
+    )
+    monkeypatch.setattr(module, "_find_base_header", lambda _: header)
+    parsed = module._parse_operator_header("cross_entropy")
+    assert len(parsed.constructors) == 1
+    assert len(parsed.calls) == 1
+    assert [arg.spelling for arg in parsed.constructors[0].get_arguments()] == [
+        "input",
+        "out",
+    ]
+
+
 def test_temporary_nz_matmul_operators_are_cpp_only():
     module = _load_generator_module()
 
@@ -1366,3 +1390,15 @@ def test_w4_public_api_selection_is_explicit(tmp_path):
         module._select_ops_from_config(
             {}, {name: {"headers": None, "implementations": (0,)}}, "ops.json"
         )
+
+
+def test_default_argument_scan_ignores_comment_examples(monkeypatch, tmp_path):
+    module = _load_generator_module()
+    header = tmp_path / "sample.h"
+    header.write_text(
+        "// bool is_neox=false is GPT-J, true is GPT-NeoX.\n"
+        "/* float alpha = invalid example, */\n"
+        "class Sample { public: Sample(bool is_neox, float alpha = 1.0f); };\n"
+    )
+    monkeypatch.setattr(module, "_find_base_header", lambda name: header)
+    assert module._find_params_with_defaults("sample") == {"alpha": "1.0f"}
