@@ -503,6 +503,12 @@ if(WITH_METAX)
 endif()
 
 if(WITH_MARS)
+    option(INFINIOPS_MARS_HC_FLASH "Use hcFlashAttn for BF16 static decode" OFF)
+    if(INFINIOPS_MARS_HC_FLASH)
+        find_library(HPCC_FLASH_LIB NAMES hcFlashAttn HINTS "${HPCC_PATH}/lib" REQUIRED)
+        target_link_libraries(infiniops PRIVATE ${HPCC_FLASH_LIB})
+        target_compile_definitions(infiniops PRIVATE INFINIOPS_MARS_HC_FLASH=1)
+    endif()
     set(MARS_PATTERNS
         "native/cuda/*.cc"
         "native/cuda/*.cpp"
