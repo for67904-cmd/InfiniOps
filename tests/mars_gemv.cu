@@ -11,8 +11,6 @@
 #include <utility>
 #include <vector>
 
-#include "decode_gemv.cuh"
-
 #define CHECK(x)                                  \
   do {                                            \
     if ((x) != 0) {                               \
@@ -20,23 +18,7 @@
       exit(1);                                    \
     }                                             \
   } while (0)
-using namespace infini::ops::mars_gemv;
-template <int Width, int Threads>
-__global__ void DecodeGemv(const Pack* __restrict__ w,
-                           const Pack* __restrict__ x, B* y, int k) {
-  int row = (blockIdx.x * Threads + threadIdx.x) / Width;
-  int lane = threadIdx.x % Width;
-  float sum = 0;
-  for (int i = lane; i < k; i += Width) {
-    Pack a = w[row * k + i], b = x[i];
-#pragma unroll
-    for (int j = 0; j < 8; ++j)
-      sum += __bfloat162float(a.v[j]) * __bfloat162float(b.v[j]);
-  }
-#pragma unroll
-  for (int i = Width / 2; i; i /= 2) sum += __shfl_down(sum, i, Width);
-  if (!lane) y[row] = __float2bfloat16(sum);
-}
+using B = __hpcc_bfloat16;
 int main(int argc, char** argv) {
   hcStream_t stream;
   CHECK(hcStreamCreate(&stream));
@@ -50,14 +32,10 @@ int main(int argc, char** argv) {
   CHECK(hcMalloc(&w, 2ULL * 43008 * 5376));
   CHECK(hcMalloc(&x, 2 * 21504));
   CHECK(hcMalloc(&y, 2 * 43008));
-  // Pass "vendor" after the seed to compare only hcBLAS entry points.
-  const bool vendor = argc > 2 && std::string(argv[2]) == "vendor";
   B** pointers = nullptr;
-  if (vendor) {
-    B* buffers[] = {w, x, y};
-    CHECK(hcMalloc(&pointers, sizeof(buffers)));
-    CHECK(hcMemcpy(pointers, buffers, sizeof(buffers), hcMemcpyHostToDevice));
-  }
+  B* buffers[] = {w, x, y};
+  CHECK(hcMalloc(&pointers, sizeof(buffers)));
+  CHECK(hcMemcpy(pointers, buffers, sizeof(buffers), hcMemcpyHostToDevice));
   std::mt19937 rng(argc > 1 ? std::stoul(argv[1]) : 42);
   std::vector<B> data(43008 * 5376);
   for (auto& v : data) v = __float2bfloat16((int(rng() % 201) - 100) * 0.001f);
@@ -125,46 +103,17 @@ int main(int argc, char** argv) {
           HPCC_R_16BF, k, 0, &beta, y, HPCC_R_16BF, n, 0, 1, HCBLAS_COMPUTE_32F,
           HCBLAS_GEMM_DEFAULT));
     });
-    if (vendor) {
-      // The row-major [N, K] weights are column-major [K, N].
-      bench("TST-strided", [&] {
-        CHECK(hcblasTSTgemvStridedBatched(h, HCBLAS_OP_T, k, n, &alpha, w, k, 0,
-                                          x, 1, 0, &beta, y, 1, 0, 1));
-      });
-      bench("TST-batched", [&] {
-        CHECK(hcblasTSTgemvBatched(h, HCBLAS_OP_T, k, n, &alpha, pointers, k,
-                                   pointers + 1, 1, &beta, pointers + 2, 1, 1));
-      });
-      continue;
-    }
-#define TRY(W, T)                                                      \
-  bench(#W "-" #T, [&] {                                               \
-    DecodeGemv<W, T>                                                   \
-        <<<n / (T / W), T, 0, stream>>>((Pack*)w, (Pack*)x, y, k / 8); \
-  })
-    TRY(16, 128);
-    TRY(32, 128);
-    TRY(32, 256);
-    TRY(64, 128);
-    TRY(64, 256);
-#define FIX(K, T)    \
-  bench("fixed-" #T, \
-        [&] { FixedGemv<K, T><<<n, T, 0, stream>>>((Pack*)w, (Pack*)x, y); })
-#define SCAN(K)  \
-  if (k == K) {  \
-    FIX(K, 128); \
-    FIX(K, 256); \
-    FIX(K, 512); \
+    // The row-major [N, K] weights are column-major [K, N].
+    bench("TST-strided", [&] {
+      CHECK(hcblasTSTgemvStridedBatched(h, HCBLAS_OP_T, k, n, &alpha, w, k, 0,
+                                        x, 1, 0, &beta, y, 1, 0, 1));
+    });
+    bench("TST-batched", [&] {
+      CHECK(hcblasTSTgemvBatched(h, HCBLAS_OP_T, k, n, &alpha, pointers, k,
+                                 pointers + 1, 1, &beta, pointers + 2, 1, 1));
+    });
   }
-    SCAN(1536)
-    SCAN(2560)
-    SCAN(5376)
-    SCAN(6144)
-    SCAN(12288)
-    SCAN(10240)
-    SCAN(21504)
-  }
-  if (pointers) CHECK(hcFree(pointers));
+  CHECK(hcFree(pointers));
   CHECK(hcFree(w));
   CHECK(hcFree(x));
   CHECK(hcFree(y));
