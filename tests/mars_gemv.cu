@@ -11,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-#include "native/cuda/mars/ops/gemm/decode_gemv.cuh"
+#include "decode_gemv.cuh"
 
 #define CHECK(x)                                  \
   do {                                            \
