@@ -237,3 +237,35 @@ def _torch_mul_scalar(input, out, *, alpha):
     out.copy_(res.to(out.dtype))
 
     return out
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+@pytest.mark.parametrize("strided", [False, True])
+def test_mul_scalar_retains_float_multiplier(dtype, strided, device):
+    if device != "cpu" and not (
+        device == "cuda" and cuda_family_platform(infini.ops.Mul) == "nvidia"
+    ):
+        pytest.skip("CPU and NVIDIA scalar opmath regression")
+    if device == "cpu" and strided:
+        pytest.skip("CPU scalar multiplication requires a contiguous input")
+    if not _scalar_mul_supported(device):
+        pytest.skip("No scalar Mul provider")
+    x = torch.linspace(-5.0, 5.0, 1024, device=device).to(dtype).view(16, 64)
+    if strided:
+        x = x.t()
+    # Gemma 4 scales the per-layer input sum by 1/sqrt(2).
+    alpha = 2.0**-0.5
+    expected = torch.mul(x, alpha)
+    out = torch.empty_like(x)
+    _mul_scalar(x, out, alpha=alpha)
+    torch.testing.assert_close(out, expected, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("inplace", [False, True])
+def test_cpu_scalar_mul_retains_double_precision(inplace):
+    x = torch.tensor([1.0, 1.0 + 2.0**-32, 3.5, 2.0**110], dtype=torch.float64)
+    alpha = 1.0 + 2.0**-33
+    expected = torch.mul(x, alpha)
+    out = x if inplace else torch.empty_like(x)
+    _mul_scalar(x, out, alpha=alpha)
+    torch.testing.assert_close(out, expected, rtol=0, atol=0)
