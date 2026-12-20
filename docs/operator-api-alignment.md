@@ -246,3 +246,23 @@ request/state-pool arguments for inference; the causal GDN recurrence is the
 packed form of `RecurrentGatedDeltaRule`. Each contract is documented in the
 operator's base header, and the source provenance of the preview kernels in
 `THIRD_PARTY.txt`.
+
+## MetaX routed experts
+
+The serving reference is vLLM's `fused_experts` in
+`vllm/model_executor/layers/fused_moe/fused_moe.py`. The device provider
+implements the unquantized, unsharded gated subset. The caller passes contiguous
+BF16 hidden states [N,H], gate/up weights [E,2I,H], down weights [E,H,I],
+FP32 routing scores [N,K], int32 expert IDs [N,K], the activation name
+`gelu_tanh`, and a separate BF16 output [N,H]. Routing scores already include
+the per-expert scale. No normalization or shared expert is added here.
+The activation follows Transformers `Gemma4TextExperts` in
+`transformers/models/gemma4/modeling_gemma4.py`. The provider rounds the
+activation and projections to BF16 and accumulates in FP32 in top-k order.
+Invalid metadata is rejected. IDs must be in [0,E). An out-of-range ID
+produces NaN for the affected token without a host synchronization.
+
+MetaX `Clip` follows `torch.clip` for scalar or one-element, same-dtype tensor
+bounds. `Softplus` follows `torch.nn.functional.softplus` with explicit beta
+and threshold. `Cast` follows same-shape floating-point `Tensor.to`.
+These providers accept FP32, FP16 and BF16 views up to rank 16.

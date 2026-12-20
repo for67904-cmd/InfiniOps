@@ -14,6 +14,8 @@ class Operator<Gelu, Device::Type::kMars>
     : public CudaGelu<Runtime<Device::Type::kMars>> {
  public:
   using CudaGelu<Runtime<Device::Type::kMars>>::CudaGelu;
+
+  bool capture_safe() const override { return true; }
 };
 
 }  // namespace infini::ops

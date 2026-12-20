@@ -14,6 +14,8 @@ class Operator<Sigmoid, Device::Type::kMars>
     : public CudaSigmoid<Runtime<Device::Type::kMars>> {
  public:
   using CudaSigmoid<Runtime<Device::Type::kMars>>::CudaSigmoid;
+
+  bool capture_safe() const override { return true; }
 };
 
 }  // namespace infini::ops

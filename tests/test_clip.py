@@ -1,10 +1,8 @@
+import infini.ops
 import pytest
 import torch
 
-import infini.ops
-
 from tests.utils import Payload, empty_strided, get_stream, randn_strided
-
 
 _SHAPE_CASES = (
     ((13, 4), None, None),
@@ -65,3 +63,24 @@ def _torch_clip(input, out):
     out.copy_(torch.clip(input, min=-0.5, max=0.5))
 
     return out
+
+
+def test_clip_bf16_large_residual(device, implementation_index):
+    """A residual subtraction loses both bounds for large magnitudes."""
+    x = torch.tensor(
+        [-float("inf"), -1024, -1, -0.003, 0, 0.003, 1, 1024, float("inf")],
+        device=device,
+        dtype=torch.bfloat16,
+    )
+    lo = x.new_tensor([-1])
+    hi = x.new_tensor([1])
+    out = torch.empty_like(x)
+    infini.ops.clip(
+        x,
+        lo,
+        hi,
+        out,
+        stream=get_stream(device),
+        implementation_index=implementation_index,
+    )
+    torch.testing.assert_close(out, torch.clip(x, lo, hi), rtol=0, atol=0)

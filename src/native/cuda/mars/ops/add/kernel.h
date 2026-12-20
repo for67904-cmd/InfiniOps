@@ -14,6 +14,8 @@ class Operator<Add, Device::Type::kMars>
     : public CudaAdd<Runtime<Device::Type::kMars>> {
  public:
   using CudaAdd<Runtime<Device::Type::kMars>>::CudaAdd;
+
+  bool capture_safe() const override { return true; }
 };
 
 }  // namespace infini::ops

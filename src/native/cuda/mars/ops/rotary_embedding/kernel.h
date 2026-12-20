@@ -14,6 +14,8 @@ class Operator<RotaryEmbedding, Device::Type::kMars>
     : public CudaRotaryEmbedding<Runtime<Device::Type::kMars>> {
  public:
   using CudaRotaryEmbedding<Runtime<Device::Type::kMars>>::CudaRotaryEmbedding;
+
+  bool capture_safe() const override { return true; }
 };
 
 }  // namespace infini::ops

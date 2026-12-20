@@ -14,6 +14,8 @@ class Operator<Sigmoid, Device::Type::kMetax>
     : public CudaSigmoid<Runtime<Device::Type::kMetax>> {
  public:
   using CudaSigmoid<Runtime<Device::Type::kMetax>>::CudaSigmoid;
+
+  bool capture_safe() const override { return true; }
 };
 
 }  // namespace infini::ops
