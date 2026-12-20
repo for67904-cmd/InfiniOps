@@ -13,6 +13,7 @@ namespace infini::ops {
 class RoutedExperts : public Operator<RoutedExperts> {
  public:
   static constexpr bool kFp32ExpertPartials = true;
+  static constexpr bool kFp32WidthPartials = true;
 
   RoutedExperts(const Tensor hidden, const Tensor gate_up, const Tensor down,
                 const Tensor scores, const Tensor ids,
@@ -34,9 +35,9 @@ class RoutedExperts : public Operator<RoutedExperts> {
     assert(tokens_ > 0 && experts_ > 0 && top_k_ > 0 && top_k_ <= experts_);
     assert(gate_up.size(1) == 2 * intermediate_ && gate_up.size(2) == hidden_);
     assert(down.size(0) == experts_ && down.size(1) == hidden_);
-    assert(hidden.shape() == out.shape() &&
-           (hidden.dtype() == out.dtype() ||
-            (expert_map && out.dtype() == DataType::kFloat32)));
+    assert(
+        hidden.shape() == out.shape() &&
+        (hidden.dtype() == out.dtype() || out.dtype() == DataType::kFloat32));
     assert(hidden.dtype() == gate_up.dtype() && hidden.dtype() == down.dtype());
     assert(scores.dtype() == DataType::kFloat32 &&
            ids.dtype() == DataType::kInt32);

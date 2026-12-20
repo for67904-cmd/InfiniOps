@@ -35,8 +35,7 @@ class Operator<RoutedExperts, Device::Type::kMars, 0> : public RoutedExperts {
     }
     return x.dtype() == DataType::kBFloat16 && gu.dtype() == x.dtype() &&
            down.dtype() == x.dtype() &&
-           (out.dtype() == x.dtype() ||
-            (expert_map && out.dtype() == DataType::kFloat32)) &&
+           (out.dtype() == x.dtype() || out.dtype() == DataType::kFloat32) &&
            scores.dtype() == DataType::kFloat32 &&
            ids.dtype() == DataType::kInt32 && ids.size(0) == x.size(0) &&
            ids.size(1) <= gu.size(0) && gu.size(0) == down.size(0) &&

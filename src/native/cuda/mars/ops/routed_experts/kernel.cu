@@ -116,8 +116,11 @@ static __global__ void Combine(const uint16_t* down, const int* route_to_slot,
         break;
       }
       const int slot = route_to_slot == nullptr ? route : route_to_slot[route];
-      total += scores[route] *
-               Unpack(down[static_cast<size_t>(slot) * hidden + column]);
+      // Round the FP32 weighted value before adding it, as in the
+      // reference's separate multiply and sum. FMA changes cancellation.
+      const float value =
+          Unpack(down[static_cast<size_t>(slot) * hidden + column]);
+      total += __fmul_rn(scores[route], value);
     }
     // Keep local partials in FP32 until the caller has reduced the ranks.
     const size_t index = static_cast<size_t>(token) * hidden + column;
@@ -151,7 +154,7 @@ int Forward(hcblasHandle_t blas, hcStream_t stream, const uint16_t* input,
             int tokens, int experts, int top_k, int hidden, int intermediate,
             char* workspace, size_t bytes, bool fp32_partial, void* output) {
   const Shape shape{tokens, experts, top_k, hidden, intermediate};
-  if (!shape.Valid() || !workspace || !output || (fp32_partial && !expert_map))
+  if (!shape.Valid() || !workspace || !output)
     return HCBLAS_STATUS_INVALID_VALUE;
   const Workspace ws(workspace, shape);
   if (bytes < ws.bytes) return HCBLAS_STATUS_INVALID_VALUE;

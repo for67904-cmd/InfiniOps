@@ -169,3 +169,71 @@ def test_local_partial_precision_and_invalid_ids(
         expected[0] = float("nan")
 
     torch.testing.assert_close(out, expected, atol=0, rtol=0, equal_nan=True)
+
+
+@pytest.mark.parametrize("tokens", [1, 33])
+@pytest.mark.parametrize("partial", ["bf16", "tp", "ep"])
+def test_routed_experts_round_weighted_product(
+    tokens, partial, device, implementation_index
+):
+    """The FP32 products 0.3 * 8 and 0.1 * (-24) must cancel exactly."""
+    h = 32
+    options = dict(device=device, dtype=torch.bfloat16)
+    x = torch.ones(tokens, h, **options)
+    gu = torch.zeros(2, 2 * h, h, **options)
+    gu[:, 0, 0] = 8
+    gu[:, h, 0] = 1
+    down = torch.zeros(2, h, h, **options)
+    down[0, 0, 0], down[1, 0, 0] = 1, -3
+    ids = torch.tensor([[0, 1]] * tokens, device=device, dtype=torch.int32)
+    scores = torch.tensor([[0.3, 0.1]] * tokens, device=device, dtype=torch.float32)
+    mapping = (
+        torch.arange(2, device=device, dtype=torch.int32) if partial == "ep" else None
+    )
+    out = torch.empty_like(x, dtype=torch.float32 if partial != "bf16" else x.dtype)
+    infini.ops.routed_experts(
+        x,
+        gu,
+        down,
+        scores,
+        ids,
+        mapping,
+        "gelu_tanh",
+        out,
+        stream=get_stream(device),
+        implementation_index=implementation_index,
+    )
+    torch.testing.assert_close(out, torch.zeros_like(out), atol=0, rtol=0)
+
+
+@pytest.mark.parametrize("tokens", [1, 33])
+def test_routed_experts_width_partial(tokens, device, implementation_index):
+    """Unmapped TP must preserve contributions smaller than one BF16 ULP."""
+    h = 32
+    opts = dict(device=device, dtype=torch.bfloat16)
+    x = torch.ones(tokens, h, **opts)
+    gu = torch.zeros(2, 2 * h, h, **opts)
+    gu[:, 0, 0] = 8
+    gu[:, h, 0] = 1
+    down = torch.zeros(2, h, h, **opts)
+    down[:, 0, 0] = 1
+    ids = torch.tensor([[0, 1]] * tokens, device=device, dtype=torch.int32)
+    scores = torch.tensor(
+        [[0.25, 1 / 4096]] * tokens, device=device, dtype=torch.float32
+    )
+    out = torch.empty_like(x, dtype=torch.float32)
+    infini.ops.routed_experts(
+        x,
+        gu,
+        down,
+        scores,
+        ids,
+        None,
+        "gelu_tanh",
+        out,
+        stream=get_stream(device),
+        implementation_index=implementation_index,
+    )
+    expected = torch.zeros_like(out)
+    expected[:, 0] = 2 + 1 / 512
+    torch.testing.assert_close(out, expected, atol=0, rtol=0)
