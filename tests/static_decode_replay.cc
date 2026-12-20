@@ -13,7 +13,11 @@ using namespace infini::ops;
 int main(int argc, char** argv) {
   if (argc > 2) return 1;
   const int64_t splits = argc == 2 ? std::stoi(argv[1]) : 0;
+#if defined(WITH_METAX)
+  auto type = Device::Type::kMetax;
+#else
   auto type = Device::Type::kMars;
+#endif
   infini::rt::DeviceGuard guard{type, 0};
   Device dev{type, 0};
   rt::Stream stream = nullptr;

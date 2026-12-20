@@ -14,6 +14,12 @@ class Operator<FlashAttnWithKvcache, Device::Type::kMetax, 16>
   using FlashAttnWithKvcache::FlashAttnWithKvcache;
   using FlashAttnWithKvcache::operator();
 
+  // Wide equal-head decode is reserved for the native static provider.
+  template <class... Args>
+  static bool supports(const Tensor& q, const Args&... args) {
+    return FlashAttnWithKvcache::supports(q, args...) && q.size(3) != 512;
+  }
+
   void operator()(const Tensor q, Tensor k_cache, Tensor v_cache,
                   const std::optional<Tensor> k, const std::optional<Tensor> v,
                   const std::optional<Tensor> rotary_cos,
