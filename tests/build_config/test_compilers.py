@@ -13,6 +13,44 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
+@pytest.mark.parametrize("backend", ("NVIDIA", "HYGON", "ILUVATAR", "MARS"))
+def test_gpu_source_glob_does_not_leak_mars_experts(tmp_path, backend):
+    """Exercise the project's actual glob and sibling filter without a GPU SDK."""
+    cmake = shutil.which("cmake")
+    if not cmake:
+        pytest.skip("cmake is required")
+
+    source = (ROOT / "src/CMakeLists.txt").read_text(encoding="utf-8")
+    start = source.index(f"set({backend}_PATTERNS")
+    sibling_filter = source.index(f"list(FILTER {backend}_SOURCES EXCLUDE", start)
+    end = source.index('")', sibling_filter) + 2
+    common = "native/cuda/common.cc"
+    expert = "native/cuda/mars/ops/routed_experts/kernel.cu"
+    files = [common, expert, f"native/cuda/{backend.lower()}/local.cu"]
+    for name in files:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    (tmp_path / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.18)\nproject(Sources LANGUAGES NONE)\n"
+        + source[start:end]
+        + f'\nfile(WRITE "${{CMAKE_BINARY_DIR}}/selected" "${{{backend}_SOURCES}}")\n',
+        encoding="utf-8",
+    )
+    build = tmp_path / "out"
+    subprocess.run([cmake, "-S", str(tmp_path), "-B", str(build)], check=True)
+    selected = {
+        pathlib.Path(item).relative_to(tmp_path).as_posix()
+        for item in (build / "selected").read_text(encoding="utf-8").split(";")
+        if item
+    }
+    expected = set(files)
+    if backend != "MARS":
+        expected.remove(expert)
+    assert selected == expected
+
+
 @pytest.mark.skipif(os.name == "nt", reason="the GPU compiler wrapper uses POSIX")
 def test_workspace_probe_uses_host_compiler(tmp_path, monkeypatch):
     compiler = shutil.which("g++") or shutil.which("clang++")

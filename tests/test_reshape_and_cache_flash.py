@@ -9,8 +9,8 @@ from tests.utils import cuda_family_platform, get_stream, randn_strided
 def test_static_decode_graph_updates_slot(heads, dim, device, implementation_index):
     if device != "cuda" or cuda_family_platform(
         infini.ops.ReshapeAndCacheFlash
-    ) not in ("mars", "metax"):
-        pytest.skip("Requires Mars or MetaX torch graph support")
+    ) not in ("mars", "metax", "nvidia"):
+        pytest.skip("Requires Mars, MetaX or NVIDIA torch graph support")
 
     # Gemma 4 stores [2, row, head, position, dim]. Pass strided views
     # of the two halves, then change the slot without changing its address.
