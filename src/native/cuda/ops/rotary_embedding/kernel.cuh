@@ -29,7 +29,7 @@ __device__ __forceinline__ void ApplyRotaryPair(T* data, const TCache* cache,
   if constexpr (kEagerProducts) {
     // Each product is a separate tensor in Transformers eager RoPE.
     const auto mul = [](float a, float b) {
-      const T rounded = Caster<kDev>::template Cast<T>(a * b);
+      const T rounded = Caster<kDev>::template Cast<T>(__fmul_rn(a, b));
       return Caster<kDev>::template Cast<float>(rounded);
     };
     data[x_index] =

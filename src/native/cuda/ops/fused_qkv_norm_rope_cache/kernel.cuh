@@ -101,10 +101,17 @@ __global__ void FusedQkvNormRopeCacheKernel(
           weight != nullptr
               ? Caster<kDev>::template Cast<TCompute>(weight[i + half_dim])
               : TCompute{1};
-      const TData x_norm = Caster<kDev>::template Cast<TData>(
-          Caster<kDev>::template Cast<TCompute>(src[i]) * rms * x_w);
-      const TData y_norm = Caster<kDev>::template Cast<TData>(
-          Caster<kDev>::template Cast<TCompute>(src[i + half_dim]) * rms * y_w);
+      const auto normalize = [rms](TData value, TCompute scale) {
+        const TCompute raw = Caster<kDev>::template Cast<TCompute>(value);
+        if constexpr (kDev == Device::Type::kMars ||
+                      kDev == Device::Type::kMetax) {
+          // Match the order of the native RmsNorm call this path replaces.
+          return Caster<kDev>::template Cast<TData>(raw * scale * rms);
+        }
+        return Caster<kDev>::template Cast<TData>(raw * rms * scale);
+      };
+      const TData x_norm = normalize(src[i], x_w);
+      const TData y_norm = normalize(src[i + half_dim], y_w);
       const TCompute x = Caster<kDev>::template Cast<TCompute>(x_norm);
       const TCompute y = Caster<kDev>::template Cast<TCompute>(y_norm);
       const TCompute cos_val =

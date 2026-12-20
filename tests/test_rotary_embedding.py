@@ -410,10 +410,13 @@ def _apply_rotary(
 def test_rotary_embedding_eager_products(device, dtype, offset, implementation_index):
     if (
         device != "cuda"
-        or cuda_family_platform(infini.ops.RotaryEmbedding) != "nvidia"
+        or cuda_family_platform(infini.ops.RotaryEmbedding)
+        not in ("nvidia", "mars", "metax")
         or implementation_index != 1
     ):
-        pytest.skip("Only NVIDIA implementation 1 has eager product rounding")
+        pytest.skip(
+            "Requires the CUDA-family implementation with eager product rounding"
+        )
     pos = torch.tensor([-1, 0, 1, 2], dtype=torch.int64, device=device)
     angles = torch.arange(1, 9, device=device).view(2, 4).float() * 0.25
     cache = torch.cat([angles.cos(), angles.sin()], dim=-1).to(dtype)

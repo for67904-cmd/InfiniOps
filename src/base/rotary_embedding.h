@@ -1,7 +1,7 @@
 #ifndef INFINI_OPS_BASE_ROTARY_EMBEDDING_H_
 #define INFINI_OPS_BASE_ROTARY_EMBEDDING_H_
 
-// Optional NVIDIA implementation with HF eager product rounding.
+// Optional CUDA-family implementation with HF eager product rounding.
 #define INFINI_OPS_ROTARY_EMBEDDING_EAGER_INDEX 1
 
 #include <optional>

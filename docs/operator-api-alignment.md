@@ -262,7 +262,7 @@ be contiguous and on the same device. The output must have separate storage.
 | `scores`, `ids` | FP32 [N,K], int32 [N,K] | Global top-k routes, with the per-expert scale already in the score |
 | `expert_map` | int32 [G] or `None` | Global ID to local expert row, with -1 for a remote row |
 | `activation` | string | `gelu_tanh` |
-| `out` | BF16 [N,H] or mapped FP32 [N,H] | Local weighted sum, with zero contribution from remote routes |
+| `out` | BF16 [N,H] or FP32 [N,H] | Local weighted sum, with zero contribution from remote routes |
 
 The generated Python wrapper takes an explicit `None` between IDs and the
 activation when unsharded. Rebuild all C++ callers and bindings together.
@@ -271,8 +271,11 @@ exceed E. IDs outside [0,G) and invalid local rows produce NaN for the
 affected token. A valid remote route contributes zero, including for
 all-remote batches. There is no host synchronization for validating data.
 
-The projections and activation use BF16. The provider sums in FP32 in local
-top-k order. A caller requesting FP32 partials must reduce ranks and round to
+The projections and activation use BF16. As in a separate multiply and sum,
+round each weighted value to FP32 before accumulating in local top-k order.
+This differs from Transformers eager BF16 index addition in expert-ID order.
+Both whole-expert shards (with a map) and width shards (without a map) may
+return FP32 partials. The caller must reduce ranks and round to
 BF16 before applying the expert output normalization. This avoids local BF16
 rounding. Grouping by rank can still change the order of additions. The
 operator does not perform communication, normalization or shared-expert work.
@@ -283,3 +286,17 @@ MetaX `Clip` follows `torch.clip` for scalar or one-element, same-dtype tensor
 bounds. `Softplus` follows `torch.nn.functional.softplus` with explicit beta
 and threshold. `Cast` follows same-shape floating-point `Tensor.to`.
 These providers accept FP32, FP16 and BF16 views up to rank 16.
+
+## Shared router and expert normalization
+
+The reference is the pair of operations in Transformers
+`transformers/models/gemma4/modeling_gemma4.py`, `Gemma4TextRouter.forward`
+and `Gemma4TextDecoderLayer.forward` before the routed experts.
+`FusedRouterExpertNorm` takes BF16 input [N,H], learned BF16 router scale [H],
+BF16 expert normalization weight [H], positive FP32 epsilon and an FP32
+multiplier. It writes two disjoint BF16 tensors [N,H]. The router rounds the
+normalized input and then the product with the learned scale before applying
+the multiplier. The expert path keeps the product with its own weight in FP32
+until normalization. Both reuse a single FP32 sum of squares. The operation
+does not do top-k selection, expert projection or collective communication.
+See `tests/test_fused_router_expert_norm.py` for the rounding and stride checks.
