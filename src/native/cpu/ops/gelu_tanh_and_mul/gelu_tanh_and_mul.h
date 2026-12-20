@@ -11,8 +11,7 @@ namespace infini::ops {
 
 template <>
 class Operator<GeluTanhAndMul, Device::Type::kCpu>
-    : public GeluTanhAndMul,
-      Caster<Device::Type::kCpu> {
+    : public GeluTanhAndMul, Caster<Device::Type::kCpu> {
  public:
   using GeluTanhAndMul::GeluTanhAndMul;
 
@@ -55,7 +54,8 @@ class Operator<GeluTanhAndMul, Device::Type::kCpu>
                              out_strides_.data());
       const ComputeType gate_val = Cast<ComputeType>(input_ptr[gate_idx]);
       const ComputeType inner = static_cast<ComputeType>(
-          0.7978845608028654 * (gate_val + 0.044715 * gate_val * gate_val * gate_val));
+          0.7978845608028654 *
+          (gate_val + 0.044715 * gate_val * gate_val * gate_val));
       const ComputeType gelu = static_cast<ComputeType>(
           0.5 * gate_val * (1.0 + std::tanh(static_cast<double>(inner))));
       // Match the former Gelu(Mul) composition: the activation result is

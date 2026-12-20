@@ -10,13 +10,13 @@
 namespace infini::ops {
 
 template <>
-class Operator<GeluTanhMul, Device::Type::kCpu>
-    : public GeluTanhMul,
-      Caster<Device::Type::kCpu> {
+class Operator<GeluTanhMul, Device::Type::kCpu> : public GeluTanhMul,
+                                                  Caster<Device::Type::kCpu> {
  public:
   using GeluTanhMul::GeluTanhMul;
 
-  void operator()(const Tensor input, const Tensor up, Tensor out) const override {
+  void operator()(const Tensor input, const Tensor up,
+                  Tensor out) const override {
     DispatchFunc<Device::Type::kCpu, AllFloatTypes>(
         out_type_,
         [&](auto tag) {
@@ -46,13 +46,14 @@ class Operator<GeluTanhMul, Device::Type::kCpu>
     for (Tensor::Size i = 0; i < output_size_; ++i) {
       auto input_idx = get_idx(i, is_input_contiguous_, input_shape_.data(),
                                input_strides_.data());
-      auto up_idx = get_idx(i, is_up_contiguous_, up_shape_.data(),
-                            up_strides_.data());
+      auto up_idx =
+          get_idx(i, is_up_contiguous_, up_shape_.data(), up_strides_.data());
       auto out_idx = get_idx(i, is_out_contiguous_, out_shape_.data(),
                              out_strides_.data());
       const ComputeType gate_val = Cast<ComputeType>(input_ptr[input_idx]);
       const ComputeType inner = static_cast<ComputeType>(
-          0.7978845608028654 * (gate_val + 0.044715 * gate_val * gate_val * gate_val));
+          0.7978845608028654 *
+          (gate_val + 0.044715 * gate_val * gate_val * gate_val));
       const ComputeType gelu = static_cast<ComputeType>(
           0.5 * gate_val * (1.0 + std::tanh(static_cast<double>(inner))));
       // Match the former Gelu(Mul) composition: the activation result is

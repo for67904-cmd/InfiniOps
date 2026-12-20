@@ -14,8 +14,7 @@ namespace infini::ops {
 
 template <>
 class Operator<FusedAddRmsNormScale, Device::Type::kCpu>
-    : public FusedAddRmsNormScale,
-      Caster<Device::Type::kCpu> {
+    : public FusedAddRmsNormScale, Caster<Device::Type::kCpu> {
  public:
   using FusedAddRmsNormScale::FusedAddRmsNormScale;
 
@@ -51,8 +50,8 @@ class Operator<FusedAddRmsNormScale, Device::Type::kCpu>
 
       float sum_squared = 0.0f;
       for (Tensor::Size column = 0; column < dim_; ++column) {
-        const T summed = Cast<T>(
-            Cast<float>(input_row[column]) + Cast<float>(residual_row[column]));
+        const T summed = Cast<T>(Cast<float>(input_row[column]) +
+                                 Cast<float>(residual_row[column]));
         residual_row[column] = Cast<T>(Cast<float>(summed) * scale);
 
         const float stored_sum = Cast<float>(residual_row[column]);

@@ -36,8 +36,7 @@ class CudaFusedAddRmsNormScale : public FusedAddRmsNormScale {
           auto weight_data = weight.has_value()
                                  ? reinterpret_cast<const T*>(weight->data())
                                  : nullptr;
-          FusedAddRmsNormScaleKernel<kBlockSize, Backend::kDeviceType, float,
-                                     T>
+          FusedAddRmsNormScaleKernel<kBlockSize, Backend::kDeviceType, float, T>
               <<<static_cast<uint32_t>(num_tokens_), kBlockSize, 0,
                  cuda_stream>>>(reinterpret_cast<T*>(input.data()),
                                 input_strides_[input_strides_.size() - 2],

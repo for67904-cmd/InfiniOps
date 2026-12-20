@@ -36,8 +36,8 @@ class CudaGemvGeluTanhMul : public GemvGeluTanhMul {
           GemvGeluTanhMulKernel<kBlock, Backend::kDeviceType, T>
               <<<grid, kBlock, shared_bytes, cuda_stream>>>(
                   reinterpret_cast<const T*>(input.data()),
-                  reinterpret_cast<const T*>(weight.data()),
-                  weight_row_stride_, reinterpret_cast<const T*>(up.data()),
+                  reinterpret_cast<const T*>(weight.data()), weight_row_stride_,
+                  reinterpret_cast<const T*>(up.data()),
                   reinterpret_cast<T*>(out.data()), k_, n_);
         },
         "CudaGemvGeluTanhMul::operator()");

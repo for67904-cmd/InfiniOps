@@ -26,31 +26,40 @@ class FusedAddRmsNormScale : public Operator<FusedAddRmsNormScale> {
         dim_{input.size(-1)},
         num_tokens_{dim_ == 0 ? 0 : input.numel() / dim_} {
     assert(input.ndim() >= 2 &&
-           "`FusedAddRmsNormScale` requires `input` to have at least 2 dimensions");
+           "`FusedAddRmsNormScale` requires `input` to have at least 2 "
+           "dimensions");
     assert(dim_ > 0 &&
            "`FusedAddRmsNormScale` requires a non-empty normalized dimension");
     assert(input.shape() == residual.shape() &&
-           "`FusedAddRmsNormScale` requires `input` and `residual` to have the same shape");
+           "`FusedAddRmsNormScale` requires `input` and `residual` to have the "
+           "same shape");
     assert(input.dtype() == residual.dtype() &&
-           "`FusedAddRmsNormScale` requires `input` and `residual` to have the same dtype");
+           "`FusedAddRmsNormScale` requires `input` and `residual` to have the "
+           "same dtype");
     assert(input.stride(-1) == 1 &&
-           "`FusedAddRmsNormScale` requires the last dimension of `input` to be contiguous");
+           "`FusedAddRmsNormScale` requires the last dimension of `input` to "
+           "be contiguous");
     assert(residual.stride(-1) == 1 &&
-           "`FusedAddRmsNormScale` requires the last dimension of `residual` to be contiguous");
+           "`FusedAddRmsNormScale` requires the last dimension of `residual` "
+           "to be contiguous");
 
     for (Tensor::Size i = 0; i + 2 < input.ndim(); ++i) {
       assert(input.stride(i) == input.size(i + 1) * input.stride(i + 1) &&
-             "`FusedAddRmsNormScale` requires `input` rows to have a uniform stride");
+             "`FusedAddRmsNormScale` requires `input` rows to have a uniform "
+             "stride");
       assert(residual.stride(i) ==
                  residual.size(i + 1) * residual.stride(i + 1) &&
-             "`FusedAddRmsNormScale` requires `residual` rows to have a uniform stride");
+             "`FusedAddRmsNormScale` requires `residual` rows to have a "
+             "uniform stride");
     }
 
     if (weight.has_value()) {
       assert(weight->ndim() == 1 && weight->size(0) == dim_ &&
-             "`FusedAddRmsNormScale` requires 1D `weight` with size equal to the normalized dimension");
+             "`FusedAddRmsNormScale` requires 1D `weight` with size equal to "
+             "the normalized dimension");
       assert(weight->dtype() == input.dtype() &&
-             "`FusedAddRmsNormScale` requires `input` and `weight` to have the same dtype");
+             "`FusedAddRmsNormScale` requires `input` and `weight` to have the "
+             "same dtype");
       assert(weight->stride(0) == 1 &&
              "`FusedAddRmsNormScale` requires `weight` to be contiguous");
     }

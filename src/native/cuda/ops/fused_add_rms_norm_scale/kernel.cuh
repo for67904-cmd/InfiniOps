@@ -52,9 +52,8 @@ __global__ void FusedAddRmsNormScaleKernel(TData* input, int64_t stride_input,
 
   __shared__ TCompute rms;
   if (threadIdx.x == 0) {
-    rms = Caster<kDev>::template Cast<TCompute>(
-        rsqrtf(sum_squared / Caster<kDev>::template Cast<TCompute>(dim) +
-               epsilon));
+    rms = Caster<kDev>::template Cast<TCompute>(rsqrtf(
+        sum_squared / Caster<kDev>::template Cast<TCompute>(dim) + epsilon));
   }
   __syncthreads();
 

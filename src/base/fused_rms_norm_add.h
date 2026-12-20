@@ -26,27 +26,35 @@ class FusedRmsNormAdd : public Operator<FusedRmsNormAdd> {
     assert(dim_ > 0 &&
            "`FusedRmsNormAdd` requires a non-empty normalized dimension");
     assert(input.shape() == residual.shape() &&
-           "`FusedRmsNormAdd` requires `input` and `residual` to have the same shape");
+           "`FusedRmsNormAdd` requires `input` and `residual` to have the same "
+           "shape");
     assert(input.dtype() == residual.dtype() &&
-           "`FusedRmsNormAdd` requires `input` and `residual` to have the same dtype");
+           "`FusedRmsNormAdd` requires `input` and `residual` to have the same "
+           "dtype");
     assert(input.stride(-1) == 1 &&
-           "`FusedRmsNormAdd` requires the last dimension of `input` to be contiguous");
+           "`FusedRmsNormAdd` requires the last dimension of `input` to be "
+           "contiguous");
     assert(residual.stride(-1) == 1 &&
-           "`FusedRmsNormAdd` requires the last dimension of `residual` to be contiguous");
+           "`FusedRmsNormAdd` requires the last dimension of `residual` to be "
+           "contiguous");
 
     for (Tensor::Size i = 0; i + 2 < input.ndim(); ++i) {
-      assert(input.stride(i) == input.size(i + 1) * input.stride(i + 1) &&
-             "`FusedRmsNormAdd` requires `input` rows to have a uniform stride");
+      assert(
+          input.stride(i) == input.size(i + 1) * input.stride(i + 1) &&
+          "`FusedRmsNormAdd` requires `input` rows to have a uniform stride");
       assert(residual.stride(i) ==
                  residual.size(i + 1) * residual.stride(i + 1) &&
-             "`FusedRmsNormAdd` requires `residual` rows to have a uniform stride");
+             "`FusedRmsNormAdd` requires `residual` rows to have a uniform "
+             "stride");
     }
 
     if (weight.has_value()) {
       assert(weight->ndim() == 1 && weight->size(0) == dim_ &&
-             "`FusedRmsNormAdd` requires 1D `weight` with size equal to the normalized dimension");
+             "`FusedRmsNormAdd` requires 1D `weight` with size equal to the "
+             "normalized dimension");
       assert(weight->dtype() == input.dtype() &&
-             "`FusedRmsNormAdd` requires `input` and `weight` to have the same dtype");
+             "`FusedRmsNormAdd` requires `input` and `weight` to have the same "
+             "dtype");
       assert(weight->stride(0) == 1 &&
              "`FusedRmsNormAdd` requires `weight` to be contiguous");
     }

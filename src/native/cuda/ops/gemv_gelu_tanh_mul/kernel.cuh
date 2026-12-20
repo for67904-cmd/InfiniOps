@@ -45,8 +45,7 @@ __global__ void GemvGeluTanhMulKernel(const T* __restrict__ input,
                                       const T* __restrict__ weight,
                                       int64_t weight_row_stride,
                                       const T* __restrict__ up,
-                                      T* __restrict__ out, size_t k,
-                                      size_t n) {
+                                      T* __restrict__ out, size_t k, size_t n) {
   constexpr unsigned kWarps = BLOCK_SIZE / 32;
   extern __shared__ float s_x[];
   for (size_t i = threadIdx.x; i < k; i += blockDim.x) {
@@ -89,8 +88,8 @@ __global__ void GemvGeluTanhMulKernel(const T* __restrict__ input,
     const float gatef = Caster<kDev>::template Cast<float>(gate_t);
     const T gelu_t = gemv_detail::GeluTanhRounded<kDev, T>(gatef);
     const float upf = Caster<kDev>::template Cast<float>(up[row]);
-    out[row] = Caster<kDev>::template Cast<T>(__fmul_rn(
-        Caster<kDev>::template Cast<float>(gelu_t), upf));
+    out[row] = Caster<kDev>::template Cast<T>(
+        __fmul_rn(Caster<kDev>::template Cast<float>(gelu_t), upf));
   }
 }
 
@@ -120,10 +119,9 @@ __global__ void GemvGateUpGeluTanhMulKernel(
   float acc_gate = 0.0f;
   float acc_up = 0.0f;
   size_t pos = 0;
-  const bool aligned =
-      ((reinterpret_cast<uintptr_t>(gate_row) |
-        reinterpret_cast<uintptr_t>(up_row)) &
-       15) == 0;
+  const bool aligned = ((reinterpret_cast<uintptr_t>(gate_row) |
+                         reinterpret_cast<uintptr_t>(up_row)) &
+                        15) == 0;
   if (aligned) {
     for (; pos + chunk <= k; pos += chunk) {
       float wg[kVec];
@@ -154,8 +152,8 @@ __global__ void GemvGateUpGeluTanhMulKernel(
     const float gatef = Caster<kDev>::template Cast<float>(gate_t);
     const T gelu_t = gemv_detail::GeluTanhRounded<kDev, T>(gatef);
     const float upf = Caster<kDev>::template Cast<float>(up_t);
-    out[row] = Caster<kDev>::template Cast<T>(__fmul_rn(
-        Caster<kDev>::template Cast<float>(gelu_t), upf));
+    out[row] = Caster<kDev>::template Cast<T>(
+        __fmul_rn(Caster<kDev>::template Cast<float>(gelu_t), upf));
   }
 }
 

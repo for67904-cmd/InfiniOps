@@ -13,8 +13,7 @@ namespace infini::ops {
 
 template <>
 class Operator<GemvGateUpGeluTanhMul, Device::Type::kCpu>
-    : public GemvGateUpGeluTanhMul,
-      Caster<Device::Type::kCpu> {
+    : public GemvGateUpGeluTanhMul, Caster<Device::Type::kCpu> {
  public:
   using GemvGateUpGeluTanhMul::GemvGateUpGeluTanhMul;
 
@@ -54,11 +53,10 @@ class Operator<GemvGateUpGeluTanhMul, Device::Type::kCpu>
       const float gatef = Cast<float>(gate_t);
       const double inner =
           0.7978845608028654 * (gatef + 0.044715 * gatef * gatef * gatef);
-      const float gelu = static_cast<float>(
-          0.5 * gatef * (1.0 + std::tanh(inner)));
+      const float gelu =
+          static_cast<float>(0.5 * gatef * (1.0 + std::tanh(inner)));
       const T gelu_stored = Cast<T>(gelu);
-      out_ptr[i] =
-          Cast<T>(Cast<float>(gelu_stored) * Cast<float>(up_t));
+      out_ptr[i] = Cast<T>(Cast<float>(gelu_stored) * Cast<float>(up_t));
     }
   }
 };

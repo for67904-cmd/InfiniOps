@@ -18,12 +18,12 @@ class CudaFusedDecodeAttention : public FusedDecodeAttention {
  public:
   using FusedDecodeAttention::FusedDecodeAttention;
 
-  void operator()(const Tensor q, const Tensor k_cache,
-                  const Tensor v_cache, float, Tensor out) const override {
+  void operator()(const Tensor q, const Tensor k_cache, const Tensor v_cache,
+                  float, Tensor out) const override {
     auto cuda_stream =
         static_cast<typename Backend::Stream>(stream_ ? stream_ : 0);
-    const int block_size =
-        std::min(RuntimeUtils<Backend::kDeviceType>::GetOptimalBlockSize(), 1024);
+    const int block_size = std::min(
+        RuntimeUtils<Backend::kDeviceType>::GetOptimalBlockSize(), 1024);
 
     DispatchFunc<ConcatType<List<DataType::kFloat32>, ReducedFloatTypes>,
                  AllCudaBlockSizes>(
@@ -37,14 +37,14 @@ class CudaFusedDecodeAttention : public FusedDecodeAttention {
 
           FusedDecodeAttentionKernel<kBlockSize, Backend::kDeviceType, T,
                                      TCompute>
-              <<<static_cast<unsigned>(num_heads_), kBlockSize,
-                 shared_bytes, cuda_stream>>>(
+              <<<static_cast<unsigned>(num_heads_), kBlockSize, shared_bytes,
+                 cuda_stream>>>(
                   reinterpret_cast<const T*>(q.data()), q_head_stride_,
                   reinterpret_cast<const T*>(k_cache.data()), k_head_stride_,
-                  k_seq_stride_,
-                  reinterpret_cast<const T*>(v_cache.data()), v_head_stride_,
-                  v_seq_stride_, reinterpret_cast<T*>(out.data()),
-                  out_head_stride_, group_size, head_dim_, kv_len_, scale_);
+                  k_seq_stride_, reinterpret_cast<const T*>(v_cache.data()),
+                  v_head_stride_, v_seq_stride_,
+                  reinterpret_cast<T*>(out.data()), out_head_stride_,
+                  group_size, head_dim_, kv_len_, scale_);
         },
         "CudaFusedDecodeAttention::operator()");
   }

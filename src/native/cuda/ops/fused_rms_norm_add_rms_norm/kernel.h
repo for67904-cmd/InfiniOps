@@ -17,8 +17,8 @@ class CudaFusedRmsNormAddRmsNorm : public FusedRmsNormAddRmsNorm {
  public:
   using FusedRmsNormAddRmsNorm::FusedRmsNormAddRmsNorm;
 
-  void operator()(Tensor input, Tensor residual, Tensor weight1,
-                  Tensor weight2, float epsilon1, float epsilon2, float scale,
+  void operator()(Tensor input, Tensor residual, Tensor weight1, Tensor weight2,
+                  float epsilon1, float epsilon2, float scale,
                   Tensor out) const override {
     auto cuda_stream =
         static_cast<typename Backend::Stream>(stream_ ? stream_ : 0);
@@ -33,18 +33,17 @@ class CudaFusedRmsNormAddRmsNorm : public FusedRmsNormAddRmsNorm {
           constexpr int kBlockSize = ListGet<1>(list_tag);
 
           FusedRmsNormAddRmsNormKernel<kBlockSize, Backend::kDeviceType, float,
-                                      T>
+                                       T>
               <<<static_cast<uint32_t>(num_tokens_), kBlockSize, 0,
-                 cuda_stream>>>(
-                  reinterpret_cast<const T*>(input.data()),
-                  input_strides_[input_strides_.size() - 2],
-                  reinterpret_cast<T*>(residual.data()),
-                  residual_strides_[residual_strides_.size() - 2],
-                  reinterpret_cast<T*>(out.data()),
-                  out_strides_[out_strides_.size() - 2],
-                  reinterpret_cast<const T*>(weight1.data()),
-                  reinterpret_cast<const T*>(weight2.data()), dim_, epsilon1_,
-                  epsilon2_, scale_);
+                 cuda_stream>>>(reinterpret_cast<const T*>(input.data()),
+                                input_strides_[input_strides_.size() - 2],
+                                reinterpret_cast<T*>(residual.data()),
+                                residual_strides_[residual_strides_.size() - 2],
+                                reinterpret_cast<T*>(out.data()),
+                                out_strides_[out_strides_.size() - 2],
+                                reinterpret_cast<const T*>(weight1.data()),
+                                reinterpret_cast<const T*>(weight2.data()),
+                                dim_, epsilon1_, epsilon2_, scale_);
         },
         "CudaFusedRmsNormAddRmsNorm::operator()");
   }

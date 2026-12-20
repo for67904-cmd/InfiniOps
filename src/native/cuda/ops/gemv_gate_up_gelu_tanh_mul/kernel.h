@@ -45,6 +45,6 @@ class CudaGemvGateUpGeluTanhMul : public GemvGateUpGeluTanhMul {
   }
 };
 
-} // namespace infini::ops
+}  // namespace infini::ops
 
 #endif

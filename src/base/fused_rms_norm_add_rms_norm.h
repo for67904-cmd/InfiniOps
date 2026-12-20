@@ -31,8 +31,9 @@ class FusedRmsNormAddRmsNorm : public Operator<FusedRmsNormAddRmsNorm> {
     assert(input.ndim() >= 2 &&
            "`FusedRmsNormAddRmsNorm` requires `input` to have at least 2 "
            "dimensions");
-    assert(dim_ > 0 &&
-           "`FusedRmsNormAddRmsNorm` requires a non-empty normalized dimension");
+    assert(
+        dim_ > 0 &&
+        "`FusedRmsNormAddRmsNorm` requires a non-empty normalized dimension");
     assert(input.shape() == residual.shape() &&
            "`FusedRmsNormAddRmsNorm` requires `input` and `residual` to have "
            "the same shape");

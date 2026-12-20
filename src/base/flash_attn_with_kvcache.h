@@ -517,9 +517,8 @@ class FlashAttnWithKvcache : public Operator<FlashAttnWithKvcache> {
  protected:
   static bool WideDecode(const Tensor& q) {
     auto device = q.device().type();
-    return device == Device::Type::kMars &&
-           q.size(0) == 1 && q.size(1) == 1 && q.size(3) == 512 &&
-           q.dtype() == DataType::kBFloat16;
+    return device == Device::Type::kMars && q.size(0) == 1 && q.size(1) == 1 &&
+           q.size(3) == 512 && q.dtype() == DataType::kBFloat16;
   }
 
   void ValidateIndexVector(const std::optional<Tensor>& tensor) const {

@@ -37,12 +37,11 @@ class CudaFusedRmsNormAdd : public FusedRmsNormAdd {
                                  : nullptr;
           FusedRmsNormAddKernel<kBlockSize, Backend::kDeviceType, float, T>
               <<<static_cast<uint32_t>(num_tokens_), kBlockSize, 0,
-                 cuda_stream>>>(
-                  reinterpret_cast<const T*>(input.data()),
-                  input_strides_[input_strides_.size() - 2],
-                  reinterpret_cast<T*>(residual.data()),
-                  residual_strides_[residual_strides_.size() - 2],
-                  weight_data, dim_, epsilon_);
+                 cuda_stream>>>(reinterpret_cast<const T*>(input.data()),
+                                input_strides_[input_strides_.size() - 2],
+                                reinterpret_cast<T*>(residual.data()),
+                                residual_strides_[residual_strides_.size() - 2],
+                                weight_data, dim_, epsilon_);
         },
         "CudaFusedRmsNormAdd::operator()");
   }

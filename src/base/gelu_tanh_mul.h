@@ -41,8 +41,7 @@ class GeluTanhMul : public Operator<GeluTanhMul> {
                           Tensor out) const = 0;
 
   template <typename TensorLike>
-  static auto MakeReturnValue(const TensorLike& input,
-                              const TensorLike& up) {
+  static auto MakeReturnValue(const TensorLike& input, const TensorLike& up) {
     assert(input.shape() == up.shape() &&
            "`GeluTanhMul` requires input and up shapes to match");
     return TensorLike::Empty(input.shape(), input.dtype(), input.device());

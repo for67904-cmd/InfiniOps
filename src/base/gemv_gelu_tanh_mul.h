@@ -35,8 +35,8 @@ class GemvGeluTanhMul : public Operator<GemvGeluTanhMul> {
     assert(input.dtype() == weight.dtype() && input.dtype() == up.dtype() &&
            input.dtype() == out.dtype() &&
            "`GemvGeluTanhMul` requires matching dtypes");
-    assert(input.device() == weight.device() &&
-           input.device() == up.device() && input.device() == out.device() &&
+    assert(input.device() == weight.device() && input.device() == up.device() &&
+           input.device() == out.device() &&
            "`GemvGeluTanhMul` requires matching devices");
     assert(k_ * sizeof(float) <= 48 * 1024 &&
            "`GemvGeluTanhMul` K exceeds shared-memory capacity");

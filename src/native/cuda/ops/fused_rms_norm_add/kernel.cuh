@@ -30,8 +30,8 @@ __device__ __forceinline__ TCompute SumSquared(const TData* data_ptr,
 template <unsigned int block_size, Device::Type kDev, typename TCompute,
           typename TData>
 __global__ void FusedRmsNormAddKernel(const TData* __restrict__ input,
-                                      int64_t stride_input,
-                                      TData* residual, int64_t stride_residual,
+                                      int64_t stride_input, TData* residual,
+                                      int64_t stride_residual,
                                       const TData* __restrict__ weight,
                                       size_t dim, float epsilon) {
   const auto* input_ptr = input + blockIdx.x * stride_input;
@@ -43,9 +43,8 @@ __global__ void FusedRmsNormAddKernel(const TData* __restrict__ input,
 
   __shared__ TCompute rms;
   if (threadIdx.x == 0) {
-    rms = Caster<kDev>::template Cast<TCompute>(
-        rsqrtf(sum_squared / Caster<kDev>::template Cast<TCompute>(dim) +
-               epsilon));
+    rms = Caster<kDev>::template Cast<TCompute>(rsqrtf(
+        sum_squared / Caster<kDev>::template Cast<TCompute>(dim) + epsilon));
   }
   __syncthreads();
 

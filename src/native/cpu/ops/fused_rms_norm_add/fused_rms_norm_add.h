@@ -14,8 +14,7 @@ namespace infini::ops {
 
 template <>
 class Operator<FusedRmsNormAdd, Device::Type::kCpu>
-    : public FusedRmsNormAdd,
-      Caster<Device::Type::kCpu> {
+    : public FusedRmsNormAdd, Caster<Device::Type::kCpu> {
  public:
   using FusedRmsNormAdd::FusedRmsNormAdd;
 
@@ -62,9 +61,8 @@ class Operator<FusedRmsNormAdd, Device::Type::kCpu>
         }
         normalized *= reciprocal_rms;
         const T normalized_stored = Cast<T>(normalized);
-        residual_row[column] = Cast<T>(
-            Cast<float>(residual_row[column]) +
-            Cast<float>(normalized_stored));
+        residual_row[column] = Cast<T>(Cast<float>(residual_row[column]) +
+                                       Cast<float>(normalized_stored));
       }
     }
   }

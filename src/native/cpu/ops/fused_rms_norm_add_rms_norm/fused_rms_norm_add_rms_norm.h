@@ -13,13 +13,12 @@ namespace infini::ops {
 
 template <>
 class Operator<FusedRmsNormAddRmsNorm, Device::Type::kCpu>
-    : public FusedRmsNormAddRmsNorm,
-      Caster<Device::Type::kCpu> {
+    : public FusedRmsNormAddRmsNorm, Caster<Device::Type::kCpu> {
  public:
   using FusedRmsNormAddRmsNorm::FusedRmsNormAddRmsNorm;
 
-  void operator()(Tensor input, Tensor residual, Tensor weight1,
-                  Tensor weight2, float epsilon1, float epsilon2, float scale,
+  void operator()(Tensor input, Tensor residual, Tensor weight1, Tensor weight2,
+                  float epsilon1, float epsilon2, float scale,
                   Tensor out) const override {
     DispatchFunc<Device::Type::kCpu, AllFloatTypes>(
         input.dtype(),
@@ -33,9 +32,8 @@ class Operator<FusedRmsNormAddRmsNorm, Device::Type::kCpu>
 
  private:
   template <typename T>
-  void Compute(Tensor input, Tensor residual, Tensor weight1,
-               Tensor weight2, float epsilon1, float epsilon2, float scale,
-               Tensor out) const {
+  void Compute(Tensor input, Tensor residual, Tensor weight1, Tensor weight2,
+               float epsilon1, float epsilon2, float scale, Tensor out) const {
     const auto* input_rows = static_cast<const T*>(input.data());
     auto* residual_rows = static_cast<T*>(residual.data());
     auto* out_rows = static_cast<T*>(out.data());
@@ -62,9 +60,8 @@ class Operator<FusedRmsNormAddRmsNorm, Device::Type::kCpu>
 
       float sum_squared2 = 0.0f;
       for (Tensor::Size column = 0; column < dim_; ++column) {
-        const float normalized =
-            Cast<float>(input_row[column]) *
-            Cast<float>(weight1_data[column]) * rms1;
+        const float normalized = Cast<float>(input_row[column]) *
+                                 Cast<float>(weight1_data[column]) * rms1;
         const T normalized_stored = Cast<T>(normalized);
         const T summed = Cast<T>(Cast<float>(normalized_stored) +
                                  Cast<float>(residual_row[column]));
@@ -77,9 +74,8 @@ class Operator<FusedRmsNormAddRmsNorm, Device::Type::kCpu>
           1.0f / std::sqrt(sum_squared2 / static_cast<float>(dim_) + epsilon2);
 
       for (Tensor::Size column = 0; column < dim_; ++column) {
-        const float normalized =
-            Cast<float>(residual_row[column]) *
-            Cast<float>(weight2_data[column]) * rms2;
+        const float normalized = Cast<float>(residual_row[column]) *
+                                 Cast<float>(weight2_data[column]) * rms2;
         out_row[column] = Cast<T>(normalized);
       }
     }
