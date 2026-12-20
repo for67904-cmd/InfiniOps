@@ -25,11 +25,10 @@ template <unsigned int block_size, Device::Type kDev, typename T,
           typename TCompute>
 __global__ void FusedDecodeAttentionKernel(
     const T* __restrict__ q, int64_t q_head_stride,
-    const T* __restrict__ k_cache, int64_t k_head_stride,
-    int64_t k_seq_stride, const T* __restrict__ v_cache,
-    int64_t v_head_stride, int64_t v_seq_stride, T* __restrict__ out,
-    int64_t out_head_stride, size_t group_size, size_t head_dim,
-    size_t kv_len, float scale) {
+    const T* __restrict__ k_cache, int64_t k_head_stride, int64_t k_seq_stride,
+    const T* __restrict__ v_cache, int64_t v_head_stride, int64_t v_seq_stride,
+    T* __restrict__ out, int64_t out_head_stride, size_t group_size,
+    size_t head_dim, size_t kv_len, float scale) {
   const size_t h = blockIdx.x;
   const size_t kv_head = h / group_size;
   extern __shared__ unsigned char smem[];
@@ -80,12 +79,15 @@ __global__ void FusedDecodeAttentionKernel(
   }
   __syncthreads();
 
+  // The eager reference rounds the normalized probabilities, not exp(logit).
+  // Retain the first exponent in a register so short rows compute it once.
+  float first_exp = 0.0f;
   float thread_sum = 0.0f;
   for (size_t i = threadIdx.x; i < kv_len; i += block_size) {
     const float value = Caster<kDev>::template Cast<float>(s_prob[i]);
     const float exp_value = expf(value - max_value);
     thread_sum += exp_value;
-    s_prob[i] = Caster<kDev>::template Cast<T>(exp_value);
+    if (i == threadIdx.x) first_exp = exp_value;
   }
   __shared__ float sum_value;
   {
@@ -97,8 +99,11 @@ __global__ void FusedDecodeAttentionKernel(
   }
   __syncthreads();
   for (size_t i = threadIdx.x; i < kv_len; i += block_size) {
-    const float value = Caster<kDev>::template Cast<float>(s_prob[i]);
-    s_prob[i] = Caster<kDev>::template Cast<T>(value / sum_value);
+    const float numerator =
+        i == threadIdx.x
+            ? first_exp
+            : expf(Caster<kDev>::template Cast<float>(s_prob[i]) - max_value);
+    s_prob[i] = Caster<kDev>::template Cast<T>(numerator / sum_value);
   }
   __syncthreads();
 
@@ -107,9 +112,9 @@ __global__ void FusedDecodeAttentionKernel(
   for (size_t d = threadIdx.x; d < head_dim; d += block_size) {
     TCompute acc = 0;
     for (size_t j = 0; j < kv_len; ++j) {
-      acc += Caster<kDev>::template Cast<TCompute>(s_prob[j]) *
-             Caster<kDev>::template Cast<TCompute>(
-                 v_base[j * v_seq_stride + d]);
+      acc +=
+          Caster<kDev>::template Cast<TCompute>(s_prob[j]) *
+          Caster<kDev>::template Cast<TCompute>(v_base[j * v_seq_stride + d]);
     }
     out_row[d] = Caster<kDev>::template Cast<T>(acc);
   }

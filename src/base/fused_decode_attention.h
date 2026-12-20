@@ -18,6 +18,36 @@ namespace infini::ops {
 /// GEMM -> Softmax -> GEMM composition.
 class FusedDecodeAttention : public Operator<FusedDecodeAttention> {
  public:
+  static bool supports(const Tensor& q, const Tensor& k_cache,
+                       const Tensor& v_cache, float, const Tensor& out) {
+    if (q.ndim() != 2 || k_cache.ndim() != 3 || v_cache.ndim() != 3 ||
+        out.shape() != q.shape() || k_cache.shape() != v_cache.shape()) {
+      return false;
+    }
+    const auto dtype = q.dtype();
+    if (dtype != DataType::kFloat16 && dtype != DataType::kBFloat16 &&
+        dtype != DataType::kFloat32 &&
+        !(dtype == DataType::kFloat64 &&
+          q.device().type() == Device::Type::kCpu)) {
+      return false;
+    }
+    if (k_cache.size(1) == 0 || k_cache.size(1) > 4096) return false;
+    // Leave room for the two CUB block reductions in a 48 KiB block.
+    const size_t elements = 44 * 1024 / (dtype == DataType::kFloat32 ? 4 : 2);
+    if (q.device().type() != Device::Type::kCpu &&
+        (q.size(0) > 2147483647 || q.size(1) > elements - k_cache.size(1))) {
+      return false;
+    }
+    return q.size(0) != 0 && q.size(1) != 0 && k_cache.size(0) != 0 &&
+           q.size(0) % k_cache.size(0) == 0 && k_cache.size(2) == q.size(1) &&
+           q.device() == k_cache.device() && q.device() == v_cache.device() &&
+           q.device() == out.device() && dtype == k_cache.dtype() &&
+           dtype == v_cache.dtype() && dtype == out.dtype() &&
+           q.stride(1) == 1 && out.stride(1) == 1 && k_cache.stride(2) == 1 &&
+           v_cache.stride(2) == 1 &&
+           (q.size(0) == 1 || out.stride(0) >= static_cast<int64_t>(q.size(1)));
+  }
+
   FusedDecodeAttention(const Tensor q, const Tensor k_cache,
                        const Tensor v_cache, float scale, Tensor out)
       : dtype_{q.dtype()},
@@ -32,32 +62,8 @@ class FusedDecodeAttention : public Operator<FusedDecodeAttention> {
         v_head_stride_{v_cache.stride(0)},
         v_seq_stride_{v_cache.stride(1)},
         out_head_stride_{out.stride(0)} {
-    assert(q.ndim() == 2 && "`FusedDecodeAttention` requires rank-2 `q`");
-    assert(k_cache.ndim() == 3 && v_cache.ndim() == 3 &&
-           "`FusedDecodeAttention` requires rank-3 K/V caches");
-    assert(out.ndim() == 2 && out.shape() == q.shape() &&
-           "`FusedDecodeAttention` requires `out` matching `q`");
-    assert(q.dtype() == k_cache.dtype() && q.dtype() == v_cache.dtype() &&
-           q.dtype() == out.dtype() &&
-           "`FusedDecodeAttention` requires matching dtypes");
-    assert(q.device() == k_cache.device() &&
-           q.device() == v_cache.device() && q.device() == out.device() &&
-           "`FusedDecodeAttention` requires matching devices");
-    assert(num_heads_ > 0 && num_kv_heads_ > 0 && head_dim_ > 0 &&
-           kv_len_ > 0 &&
-           "`FusedDecodeAttention` requires non-empty dimensions");
-    assert(num_heads_ % num_kv_heads_ == 0 &&
-           "`FusedDecodeAttention` requires num_heads divisible by "
-           "num_kv_heads");
-    assert(k_cache.size(2) == head_dim_ &&
-           v_cache.size(0) == num_kv_heads_ &&
-           v_cache.size(1) == kv_len_ && v_cache.size(2) == head_dim_ &&
-           "`FusedDecodeAttention` requires K/V cache shapes to match");
-    assert(q.stride(1) == 1 && out.stride(1) == 1 &&
-           k_cache.stride(2) == 1 && v_cache.stride(2) == 1 &&
-           "`FusedDecodeAttention` requires contiguous head dimensions");
-    assert(kv_len_ <= 4096 &&
-           "`FusedDecodeAttention` supports at most 4096 KV positions");
+    assert(supports(q, k_cache, v_cache, scale, out) &&
+           "Invalid `FusedDecodeAttention` metadata.");
   }
 
   virtual void operator()(const Tensor q, const Tensor k_cache,

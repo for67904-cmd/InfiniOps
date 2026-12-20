@@ -1,8 +1,9 @@
 #ifndef INFINI_OPS_CPU_FUSED_DECODE_ATTENTION_H_
 #define INFINI_OPS_CPU_FUSED_DECODE_ATTENTION_H_
 
-#include <cfloat>
 #include <cmath>
+#include <limits>
+#include <type_traits>
 #include <vector>
 
 #include "base/fused_decode_attention.h"
@@ -15,14 +16,12 @@ namespace infini::ops {
 
 template <>
 class Operator<FusedDecodeAttention, Device::Type::kCpu>
-    : public FusedDecodeAttention,
-      Caster<Device::Type::kCpu> {
+    : public FusedDecodeAttention, Caster<Device::Type::kCpu> {
  public:
   using FusedDecodeAttention::FusedDecodeAttention;
 
-  void operator()(const Tensor q, const Tensor k_cache,
-                  const Tensor v_cache, float scale,
-                  Tensor out) const override {
+  void operator()(const Tensor q, const Tensor k_cache, const Tensor v_cache,
+                  float scale, Tensor out) const override {
     DispatchFunc<Device::Type::kCpu, AllFloatTypes>(
         q.dtype(),
         [&](auto tag) {
@@ -34,14 +33,15 @@ class Operator<FusedDecodeAttention, Device::Type::kCpu>
 
  private:
   template <typename T>
-  void Compute(const Tensor q, const Tensor k_cache,
-               const Tensor v_cache, float scale, Tensor out) const {
+  void Compute(const Tensor q, const Tensor k_cache, const Tensor v_cache,
+               float scale, Tensor out) const {
+    using Acc = std::conditional_t<std::is_same_v<T, double>, double, float>;
     const auto* q_ptr = static_cast<const T*>(q.data());
     const auto* k_ptr = static_cast<const T*>(k_cache.data());
     const auto* v_ptr = static_cast<const T*>(v_cache.data());
     auto* out_ptr = static_cast<T*>(out.data());
     const size_t group_size = num_heads_ / num_kv_heads_;
-    std::vector<T> probs(kv_len_);
+    std::vector<Acc> probs(kv_len_);
 
     for (Tensor::Size h = 0; h < num_heads_; ++h) {
       const size_t kv_head = h / group_size;
@@ -51,37 +51,32 @@ class Operator<FusedDecodeAttention, Device::Type::kCpu>
 
       for (Tensor::Size j = 0; j < kv_len_; ++j) {
         const T* k_row = k_base + j * k_seq_stride_;
-        float acc = 0.0f;
+        Acc acc = 0;
         for (Tensor::Size d = 0; d < head_dim_; ++d) {
-          acc += Cast<float>(q_row[d]) * Cast<float>(k_row[d]);
+          acc += Cast<Acc>(q_row[d]) * Cast<Acc>(k_row[d]);
         }
-        probs[j] = Cast<T>(acc * scale);
+        probs[j] = Cast<Acc>(Cast<T>(acc * scale));
       }
 
-      float max_value = -FLT_MAX;
+      Acc max_value = std::numeric_limits<Acc>::lowest();
       for (Tensor::Size j = 0; j < kv_len_; ++j) {
-        const float value = Cast<float>(probs[j]);
-        max_value = max_value > value ? max_value : value;
+        max_value = max_value > probs[j] ? max_value : probs[j];
       }
 
-      float sum_value = 0.0f;
+      Acc sum_value = 0;
       for (Tensor::Size j = 0; j < kv_len_; ++j) {
-        const float value = Cast<float>(probs[j]);
-        const float exp_value = std::exp(value - max_value);
-        sum_value += exp_value;
-        probs[j] = Cast<T>(exp_value);
+        probs[j] = std::exp(probs[j] - max_value);
+        sum_value += probs[j];
       }
       for (Tensor::Size j = 0; j < kv_len_; ++j) {
-        const float value = Cast<float>(probs[j]);
-        probs[j] = Cast<T>(value / sum_value);
+        probs[j] = Cast<Acc>(Cast<T>(probs[j] / sum_value));
       }
 
       T* out_row = out_ptr + h * out_head_stride_;
       for (Tensor::Size d = 0; d < head_dim_; ++d) {
-        float acc = 0.0f;
+        Acc acc = 0;
         for (Tensor::Size j = 0; j < kv_len_; ++j) {
-          acc += Cast<float>(probs[j]) *
-                 Cast<float>(v_base[j * v_seq_stride_ + d]);
+          acc += probs[j] * Cast<Acc>(v_base[j * v_seq_stride_ + d]);
         }
         out_row[d] = Cast<T>(acc);
       }

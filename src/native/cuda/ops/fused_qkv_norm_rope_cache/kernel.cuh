@@ -15,20 +15,22 @@ template <unsigned int kBlockSize, Device::Type kDev, typename TData,
 __global__ void FusedQkvNormRopeCacheKernel(
     const TData* __restrict__ q, const TData* __restrict__ k,
     const TData* __restrict__ v, const TData* __restrict__ q_weight,
-    const TData* __restrict__ k_weight,
-    const TData* __restrict__ cos_sin_cache,
+    const TData* __restrict__ k_weight, const TData* __restrict__ cos_sin_cache,
     const int64_t* __restrict__ positions, TData* __restrict__ q_out,
     TData* __restrict__ k_cache, TData* __restrict__ v_cache,
-    int64_t q_token_stride, int64_t q_head_stride,
-    int64_t q_out_token_stride, int64_t q_out_head_stride,
-    int64_t k_token_stride, int64_t k_head_stride, int64_t v_token_stride,
-    int64_t v_head_stride, int64_t k_cache_head_stride,
+    int64_t q_token_stride, int64_t q_head_stride, int64_t q_out_token_stride,
+    int64_t q_out_head_stride, int64_t k_token_stride, int64_t k_head_stride,
+    int64_t v_token_stride, int64_t v_head_stride, int64_t k_cache_head_stride,
     int64_t k_cache_seq_stride, int64_t v_cache_head_stride,
     int64_t v_cache_seq_stride, int64_t cos_sin_row_stride, size_t q_heads,
     size_t kv_heads, size_t head_dim, float epsilon, int64_t cache_pos,
-    bool has_k, bool has_v, bool has_k_weight) {
-  const size_t token = blockIdx.y;
-  const size_t row_id = blockIdx.x;
+    bool has_k, bool has_v, bool has_k_weight, size_t table_rows) {
+  const size_t token = blockIdx.x;
+  const size_t row_id = blockIdx.y;
+  const int64_t pos = positions[token];
+  if (pos < 0 || static_cast<uint64_t>(pos) >= table_rows) {
+    return;
+  }
 
   const TData* src = nullptr;
   TData* dst = nullptr;
@@ -78,21 +80,20 @@ __global__ void FusedQkvNormRopeCacheKernel(
   }
   const TCompute total = BlockReduce(temp_storage).Sum(ss);
   if (threadIdx.x == 0) {
-    shared_rms = Caster<kDev>::template Cast<TCompute>(rsqrtf(
-        Caster<kDev>::template Cast<float>(total) /
-            static_cast<float>(head_dim) +
-        epsilon));
+    shared_rms = Caster<kDev>::template Cast<TCompute>(
+        rsqrtf(Caster<kDev>::template Cast<float>(total) /
+                   static_cast<float>(head_dim) +
+               epsilon));
   }
   __syncthreads();
   const TCompute rms = shared_rms;
 
   if (apply_rope) {
     const size_t half_dim = head_dim / 2;
-    const int64_t pos = positions[token];
     const TData* cache_row = cos_sin_cache + pos * cos_sin_row_stride;
     for (size_t i = threadIdx.x; i < half_dim; i += kBlockSize) {
-      // Round the normalized value to TData before RoPE to match the former
-      // RmsNorm -> RotaryEmbedding chain.
+      // Match the intermediate casts in Gemma4RMSNorm and
+      // apply_rotary_pos_emb from eager Transformers.
       const TCompute x_w =
           weight != nullptr ? Caster<kDev>::template Cast<TCompute>(weight[i])
                             : TCompute{1};
@@ -101,18 +102,24 @@ __global__ void FusedQkvNormRopeCacheKernel(
               ? Caster<kDev>::template Cast<TCompute>(weight[i + half_dim])
               : TCompute{1};
       const TData x_norm = Caster<kDev>::template Cast<TData>(
-          Caster<kDev>::template Cast<TCompute>(src[i]) * x_w * rms);
+          Caster<kDev>::template Cast<TCompute>(src[i]) * rms * x_w);
       const TData y_norm = Caster<kDev>::template Cast<TData>(
-          Caster<kDev>::template Cast<TCompute>(src[i + half_dim]) * y_w * rms);
+          Caster<kDev>::template Cast<TCompute>(src[i + half_dim]) * rms * y_w);
       const TCompute x = Caster<kDev>::template Cast<TCompute>(x_norm);
       const TCompute y = Caster<kDev>::template Cast<TCompute>(y_norm);
       const TCompute cos_val =
           Caster<kDev>::template Cast<TCompute>(cache_row[i]);
       const TCompute sin_val =
           Caster<kDev>::template Cast<TCompute>(cache_row[half_dim + i]);
-      dst[i] = Caster<kDev>::template Cast<TData>(x * cos_val - y * sin_val);
-      dst[i + half_dim] =
-          Caster<kDev>::template Cast<TData>(y * cos_val + x * sin_val);
+      const auto product = [](TCompute a, TCompute b) {
+        const auto rounded =
+            Caster<kDev>::template Cast<TData>(__fmul_rn(a, b));
+        return Caster<kDev>::template Cast<TCompute>(rounded);
+      };
+      dst[i] = Caster<kDev>::template Cast<TData>(product(x, cos_val) -
+                                                  product(y, sin_val));
+      dst[i + half_dim] = Caster<kDev>::template Cast<TData>(
+          product(y, cos_val) + product(x, sin_val));
     }
   } else {
     for (size_t i = threadIdx.x; i < head_dim; i += kBlockSize) {

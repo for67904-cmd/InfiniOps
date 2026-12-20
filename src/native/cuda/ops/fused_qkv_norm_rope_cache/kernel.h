@@ -21,8 +21,8 @@ class CudaFusedQkvNormRopeCache : public FusedQkvNormRopeCache {
   void operator()(Tensor q, Tensor q_weight, const std::optional<Tensor> k,
                   const std::optional<Tensor> k_weight,
                   const std::optional<Tensor> v, Tensor cos_sin_cache,
-                  Tensor positions, const std::optional<Tensor> k_cache,
-                  const std::optional<Tensor> v_cache, float, int64_t,
+                  Tensor positions, float, int64_t,
+                  std::optional<Tensor> k_cache, std::optional<Tensor> v_cache,
                   Tensor q_out) const override {
     auto cuda_stream =
         static_cast<typename Backend::Stream>(stream_ ? stream_ : 0);
@@ -39,8 +39,8 @@ class CudaFusedQkvNormRopeCache : public FusedQkvNormRopeCache {
 
           const size_t total_rows =
               q_heads_ + (has_k_ ? kv_heads_ : 0) + (has_v_ ? kv_heads_ : 0);
-          const dim3 grid(static_cast<unsigned>(total_rows),
-                          static_cast<unsigned>(num_tokens_));
+          const dim3 grid(static_cast<unsigned>(num_tokens_),
+                          static_cast<unsigned>(total_rows));
 
           const T* k_ptr =
               has_k_ ? reinterpret_cast<const T*>(k->data()) : nullptr;
@@ -50,16 +50,12 @@ class CudaFusedQkvNormRopeCache : public FusedQkvNormRopeCache {
               has_k_weight_ ? reinterpret_cast<const T*>(k_weight->data())
                             : nullptr;
           T* k_cache_ptr =
-              has_k_ ? const_cast<T*>(reinterpret_cast<const T*>(
-                           k_cache->data()))
-                     : nullptr;
+              has_k_ ? reinterpret_cast<T*>(k_cache->data()) : nullptr;
           T* v_cache_ptr =
-              has_v_ ? const_cast<T*>(reinterpret_cast<const T*>(
-                           v_cache->data()))
-                     : nullptr;
+              has_v_ ? reinterpret_cast<T*>(v_cache->data()) : nullptr;
 
           FusedQkvNormRopeCacheKernel<kBlockSize, Backend::kDeviceType, T,
-                                     TCompute>
+                                      TCompute>
               <<<grid, kBlockSize, 0, cuda_stream>>>(
                   reinterpret_cast<const T*>(q.data()), k_ptr, v_ptr,
                   reinterpret_cast<const T*>(q_weight.data()), k_weight_ptr,
@@ -72,7 +68,7 @@ class CudaFusedQkvNormRopeCache : public FusedQkvNormRopeCache {
                   k_cache_seq_stride_, v_cache_head_stride_,
                   v_cache_seq_stride_, cos_sin_row_stride_, q_heads_, kv_heads_,
                   head_dim_, epsilon_, cache_pos_, has_k_, has_v_,
-                  has_k_weight_);
+                  has_k_weight_, cos_sin_cache.size(0));
         },
         "CudaFusedQkvNormRopeCache::operator()");
   }
