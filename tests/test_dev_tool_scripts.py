@@ -43,6 +43,19 @@ def test_build_accepts_nvidia_platform():
     assert "--smoke" in result.stdout
 
 
+def test_explicit_and_detected_mars_platform():
+    for script in ("build", "test"):
+        result = _run_bash(f"bash scripts/dev/{script}.sh mars --help")
+        assert "mars" in result.stdout and "--smoke" in result.stdout
+
+    env = _isolated_probe_env()
+    env["HPCC_PATH"] = "/opt/hpcc"
+    result = _run_bash(
+        "source scripts/dev/platforms.sh; infini_ops_detect_platforms", env=env
+    )
+    assert result.stdout.strip().splitlines() == ["mars"]
+
+
 def test_test_accepts_ascend_platform():
     result = _run_bash("bash scripts/dev/test.sh ascend --help")
 

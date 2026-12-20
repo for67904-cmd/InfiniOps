@@ -7,6 +7,7 @@ INFINI_OPS_SUPPORTED_PLATFORMS=(
     hygon
     thead
     metax
+    mars
     moore
     cambricon
     ascend
@@ -129,6 +130,10 @@ infini_ops_detect_platforms() {
 
     if _infini_ops_detect_metax; then
         detected+=("metax")
+    fi
+
+    if [[ -n "${HPCC_PATH:-}" ]]; then
+        detected+=("mars")
     fi
 
     if _infini_ops_detect_cambricon; then

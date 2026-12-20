@@ -7,7 +7,7 @@ source "${repo_root}/scripts/dev/platforms.sh"
 usage() {
     cat <<'EOF'
 Usage:
-  scripts/dev/build.sh [cpu|nvidia|iluvatar|hygon|thead|metax|moore|cambricon|ascend|auto] [--jobs N] [--smoke]
+  scripts/dev/build.sh [cpu|nvidia|iluvatar|hygon|thead|metax|mars|moore|cambricon|ascend|auto] [--jobs N] [--smoke]
 
 Examples:
   scripts/dev/build.sh
@@ -111,6 +111,7 @@ with_hygon="OFF"
 with_thead="OFF"
 with_cambricon="OFF"
 with_metax="OFF"
+with_mars="OFF"
 with_moore="OFF"
 with_ascend="OFF"
 
@@ -132,6 +133,12 @@ case "$platform" in
         ;;
     metax)
         with_metax="ON"
+        ;;
+    mars)
+        with_mars="ON"
+        # The native HPCC build uses the CUDA bridge and no LibTorch fallback.
+        with_cpu="OFF"
+        with_torch="OFF"
         ;;
     moore)
         with_moore="ON"
@@ -195,6 +202,7 @@ cmake -S "${repo_root}" -B "${build_dir}" -G "${generator}" \
     -DWITH_HYGON="${with_hygon}" \
     -DWITH_THEAD="${with_thead}" \
     -DWITH_CAMBRICON="${with_cambricon}" \
+    -DWITH_MARS="${with_mars}" \
     -DWITH_METAX="${with_metax}" \
     -DWITH_MOORE="${with_moore}" \
     -DWITH_ASCEND="${with_ascend}" \
