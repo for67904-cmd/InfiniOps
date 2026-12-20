@@ -81,3 +81,18 @@ def _torch_softmax(input, dim, dtype, out, *, implementation_index):
     out.copy_(torch.softmax(input, dim=dim, dtype=dtype))
 
     return out
+
+
+@pytest.mark.parametrize(
+    "dtype,gap", [(torch.float16, 0.3125), (torch.bfloat16, 0.0625)]
+)
+@pytest.mark.parametrize("length,inplace", [(2, True), (4097, False)])
+def test_normalize_before_rounding(
+    dtype, gap, length, inplace, device, implementation_index
+):
+    x = torch.full((1, length), -torch.inf, device=device, dtype=dtype)
+    x[0, 0], x[0, -1] = 0.0, -gap
+    expected = x.float().softmax(dim=-1).to(dtype)
+    out = x if inplace else torch.empty_like(x)
+    _softmax(x, -1, None, out, implementation_index=implementation_index)
+    torch.testing.assert_close(out, expected, rtol=0, atol=0)

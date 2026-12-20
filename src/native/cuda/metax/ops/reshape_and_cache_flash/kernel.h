@@ -15,6 +15,9 @@ class Operator<ReshapeAndCacheFlash, Device::Type::kMetax>
  public:
   using CudaReshapeAndCacheFlash<
       Runtime<Device::Type::kMetax>>::CudaReshapeAndCacheFlash;
+
+  // The kernel reads slot_mapping on the stream at replay, not at capture.
+  bool capture_safe() const override { return true; }
 };
 
 }  // namespace infini::ops

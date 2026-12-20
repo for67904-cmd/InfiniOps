@@ -277,10 +277,9 @@ if(WITH_NVIDIA)
 
     file(GLOB_RECURSE NVIDIA_SOURCES CONFIGURE_DEPENDS ${NVIDIA_PATTERNS})
     # The recursive top-level `native/cuda/*.cu` pattern also matches sibling
-    # vendor subtrees (hygon/iluvatar/metax/moore); drop them so their symbols
-    # are not defined twice when those backends are also enabled.
+    # vendor subtrees. Keep each backend's SDK headers and kernels isolated.
     list(FILTER NVIDIA_SOURCES EXCLUDE REGEX
-        ".*/native/cuda/(hygon|iluvatar|metax|moore|thead|cambricon|ascend)/.*")
+        ".*/native/cuda/(hygon|iluvatar|mars|metax|moore|thead|cambricon|ascend)/.*")
     # Optional pinned kernels have their own include closure and CUDA TUs.
     list(FILTER NVIDIA_SOURCES EXCLUDE REGEX "/ops/flash_attn_with_kvcache/")
     list(FILTER NVIDIA_SOURCES EXCLUDE REGEX "/ops/flash_attn_varlen_func/")
@@ -424,7 +423,7 @@ if(WITH_HYGON)
 
     file(GLOB_RECURSE HYGON_SOURCES CONFIGURE_DEPENDS ${HYGON_PATTERNS})
     list(FILTER HYGON_SOURCES EXCLUDE REGEX
-        ".*/native/cuda/(iluvatar|metax|moore|nvidia)/.*")
+        ".*/native/cuda/(iluvatar|mars|metax|moore|nvidia)/.*")
 
     enable_language(CUDA)
 
@@ -475,6 +474,12 @@ if(WITH_THEAD)
 endif()
 
 if(WITH_METAX)
+    option(INFINIOPS_METAX_MC_FLASH "Use mcFlashAttn for BF16 static decode" OFF)
+    if(INFINIOPS_METAX_MC_FLASH)
+        find_library(MACA_FLASH_LIB NAMES mcFlashAttn HINTS "${MACA_PATH}/lib" REQUIRED)
+        target_link_libraries(infiniops PRIVATE ${MACA_FLASH_LIB})
+        target_compile_definitions(infiniops PRIVATE INFINIOPS_METAX_MC_FLASH=1)
+    endif()
     set(METAX_PATTERNS
         "native/cuda/*.cc"
         "native/cuda/*.cpp"
@@ -503,6 +508,12 @@ if(WITH_METAX)
 endif()
 
 if(WITH_MARS)
+    option(INFINIOPS_MARS_HC_FLASH "Use hcFlashAttn for BF16 static decode" OFF)
+    if(INFINIOPS_MARS_HC_FLASH)
+        find_library(HPCC_FLASH_LIB NAMES hcFlashAttn HINTS "${HPCC_PATH}/lib" REQUIRED)
+        target_link_libraries(infiniops PRIVATE ${HPCC_FLASH_LIB})
+        target_compile_definitions(infiniops PRIVATE INFINIOPS_MARS_HC_FLASH=1)
+    endif()
     set(MARS_PATTERNS
         "native/cuda/*.cc"
         "native/cuda/*.cpp"

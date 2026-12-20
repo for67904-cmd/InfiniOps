@@ -48,6 +48,13 @@ class CpuScalarMul : Caster<Device::Type::kCpu> {
       throw std::invalid_argument(
           "CPU scalar Mul: call pointer or alias changed after Make");
     if (count_ == 0) return;
+    if (input_meta_.dtype() == DataType::kFloat64) {
+      const auto* src = static_cast<const double*>(input.data());
+      auto* dst = static_cast<double*>(out.data());
+#pragma omp parallel for
+      for (std::size_t i = 0; i < count_; ++i) dst[i] = src[i] * alpha_;
+      return;
+    }
     // CPU scalar arithmetic retains float opmath precision even for half/BF16.
     const float multiplier = FloatAlpha(alpha_);
     DispatchFunc<
@@ -76,8 +83,8 @@ class CpuScalarMul : Caster<Device::Type::kCpu> {
 
  private:
   static bool SupportedDtype(DataType type) {
-    return type == DataType::kFloat32 || type == DataType::kFloat16 ||
-           type == DataType::kBFloat16;
+    return type == DataType::kFloat64 || type == DataType::kFloat32 ||
+           type == DataType::kFloat16 || type == DataType::kBFloat16;
   }
 
   static float FloatAlpha(double alpha) {

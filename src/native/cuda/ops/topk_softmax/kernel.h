@@ -1,6 +1,7 @@
 #ifndef INFINI_OPS_CUDA_TOPK_SOFTMAX_KERNEL_H_
 #define INFINI_OPS_CUDA_TOPK_SOFTMAX_KERNEL_H_
 
+#include <cassert>
 #include <cstdint>
 #include <optional>
 
@@ -25,6 +26,26 @@ class CudaTopkSoftmax : public TopkSoftmax {
     if (num_tokens_ == 0) {
       return;
     }
+
+    // A Python caller may pass a stream from a different device. Launch on
+    // the tensor's device and restore the caller's selection afterwards.
+    int current = -1;
+    if (Backend::GetDevice(&current) != Backend::kSuccess) {
+      assert(false && "TopkSoftmax could not query the current device");
+      return;
+    }
+    const bool change_device = current != device_index_;
+    if (change_device &&
+        Backend::SetDevice(device_index_) != Backend::kSuccess) {
+      assert(false && "TopkSoftmax could not select the input device");
+      return;
+    }
+    struct RestoreDevice {
+      int previous;
+      ~RestoreDevice() {
+        if (previous >= 0) Backend::SetDevice(previous);
+      }
+    } restore{change_device ? current : -1};
 
     constexpr unsigned int kBlockSize = 256;
     using InputTypes = ConcatType<List<DataType::kFloat32>, ReducedFloatTypes>;

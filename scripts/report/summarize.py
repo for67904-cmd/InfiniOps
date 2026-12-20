@@ -17,6 +17,7 @@ _DISPLAY_NAMES = {
     "cpu": "CPU",
     "hygon": "Hygon",
     "iluvatar": "Iluvatar",
+    "mars": "Mars",
     "metax": "MetaX",
     "moore": "Moore",
     "nvidia": "Nvidia",

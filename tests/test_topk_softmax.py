@@ -54,7 +54,17 @@ def test_topk_softmax(dtype, index_dtype, has_bias, renormalize, rtol, atol, dev
     assert result is None
     expected = _reference(gating_output, bias, None, 2, renormalize)
     torch.testing.assert_close(outputs[0], expected[0], rtol=rtol, atol=atol)
-    torch.testing.assert_close(outputs[1], expected[1].to(index_dtype), rtol=0, atol=0)
+    assert outputs[1].dtype == index_dtype
+    if index_dtype == torch.uint32:
+        # torch-mars cannot cast into uint32. Compare the same 32 bits on the
+        # device through a signed view. The expected expert IDs are nonnegative.
+        torch.testing.assert_close(
+            outputs[1].view(torch.int32), expected[1].to(torch.int32), rtol=0, atol=0
+        )
+    else:
+        torch.testing.assert_close(
+            outputs[1], expected[1].to(index_dtype), rtol=0, atol=0
+        )
     torch.testing.assert_close(outputs[2], expected[2], rtol=0, atol=0)
 
 
@@ -363,7 +373,17 @@ def test_topk_softmax_linked(dtype, index_dtype, has_bias, renormalize, device):
 
     expected = _reference(gating_output, bias, None, 2, renormalize)
     torch.testing.assert_close(outputs[0], expected[0], rtol=1e-6, atol=1e-6)
-    torch.testing.assert_close(outputs[1], expected[1].to(index_dtype), rtol=0, atol=0)
+    assert outputs[1].dtype == index_dtype
+    if index_dtype == torch.uint32:
+        # torch-mars cannot cast into uint32. Compare the same 32 bits on the
+        # device through a signed view. The expected expert IDs are nonnegative.
+        torch.testing.assert_close(
+            outputs[1].view(torch.int32), expected[1].to(torch.int32), rtol=0, atol=0
+        )
+    else:
+        torch.testing.assert_close(
+            outputs[1], expected[1].to(index_dtype), rtol=0, atol=0
+        )
     torch.testing.assert_close(outputs[2], expected[2], rtol=0, atol=0)
 
 

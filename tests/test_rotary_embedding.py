@@ -2,7 +2,7 @@ import infini.ops
 import pytest
 import torch
 
-from tests.utils import get_stream
+from tests.utils import cuda_family_platform, get_stream
 
 
 _TEST_CASES = (
@@ -403,3 +403,50 @@ def _apply_rotary(
         y = rotary[..., 1::2].float().clone()
         rotary[..., 0::2].copy_(x * cos - y * sin)
         rotary[..., 1::2].copy_(y * cos + x * sin)
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+@pytest.mark.parametrize("offset", [0, 8])
+def test_rotary_embedding_eager_products(device, dtype, offset, implementation_index):
+    if (
+        device != "cuda"
+        or cuda_family_platform(infini.ops.RotaryEmbedding)
+        not in ("nvidia", "mars", "metax")
+        or implementation_index != 1
+    ):
+        pytest.skip(
+            "Requires the CUDA-family implementation with eager product rounding"
+        )
+    pos = torch.tensor([-1, 0, 1, 2], dtype=torch.int64, device=device)
+    angles = torch.arange(1, 9, device=device).view(2, 4).float() * 0.25
+    cache = torch.cat([angles.cos(), angles.sin()], dim=-1).to(dtype)
+    q = torch.linspace(-2.0, 2.0, 4 * 3 * 16, device=device).to(dtype).view(4, 3, 16)
+    k = q[:, :2].contiguous().clone()
+
+    def reference(t):
+        result = t.clone()
+        # Only positions 0 and 1 have valid rows. Preserve the other tokens.
+        x = t[1:3, :, offset : offset + 8]
+        a, b = x.chunk(2, dim=-1)
+        c, s = (z.unsqueeze(1) for z in cache.chunk(2, dim=-1))
+        result[1:3, :, offset : offset + 8] = torch.cat(
+            [a * c - b * s, b * c + a * s], dim=-1
+        )
+        return result
+
+    expected_q = reference(q)
+    expected_k = reference(k)
+    infini.ops.rotary_embedding(
+        pos,
+        q,
+        k,
+        cache,
+        16,
+        True,
+        offset,
+        False,
+        stream=get_stream(device),
+        implementation_index=implementation_index,
+    )
+    torch.testing.assert_close(q, expected_q, rtol=0, atol=0)
+    torch.testing.assert_close(k, expected_k, rtol=0, atol=0)

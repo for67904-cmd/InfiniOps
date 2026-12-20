@@ -1,11 +1,9 @@
+import infini.ops
 import pytest
 import torch
 import torch.nn.functional as F
 
-import infini.ops
-
 from tests.utils import Payload, empty_strided, get_stream, randn_strided
-
 
 _SHAPE_CASES = (
     ((13, 4), None, None),
@@ -66,3 +64,19 @@ def _torch_softplus(input, out):
     out.copy_(F.softplus(input, beta=1.0, threshold=20.0))
 
     return out
+
+
+def test_softplus_extremes(device, implementation_index):
+    x = torch.tensor(
+        [-100.0, -20.0, 0.0, 20.0, 21.0, 100.0], device=device, dtype=torch.float32
+    )
+    out = torch.empty_like(x)
+    infini.ops.softplus(
+        x,
+        1.0,
+        20.0,
+        out,
+        stream=get_stream(device),
+        implementation_index=implementation_index,
+    )
+    torch.testing.assert_close(out, F.softplus(x), rtol=1e-6, atol=1e-7)

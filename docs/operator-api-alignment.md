@@ -246,3 +246,57 @@ request/state-pool arguments for inference; the causal GDN recurrence is the
 packed form of `RecurrentGatedDeltaRule`. Each contract is documented in the
 operator's base header, and the source provenance of the preview kernels in
 `THIRD_PARTY.txt`.
+
+## MetaX and Mars routed experts
+
+The reference is vLLM `fused_experts` in
+`vllm/model_executor/layers/fused_moe/fused_moe.py`. The activation matches
+`Gemma4TextExperts` in `transformers/models/gemma4/modeling_gemma4.py`.
+Both device providers implement the unquantized gated case. All tensors must
+be contiguous and on the same device. The output must have separate storage.
+
+| Argument in call order | Shape and dtype | Meaning |
+| --- | --- | --- |
+| `hidden` | BF16 [N,H] | Replicated token rows |
+| `gate_up`, `down` | BF16 [E,2I,H], [E,H,I] | E complete experts on this rank |
+| `scores`, `ids` | FP32 [N,K], int32 [N,K] | Global top-k routes, with the per-expert scale already in the score |
+| `expert_map` | int32 [G] or `None` | Global ID to local expert row, with -1 for a remote row |
+| `activation` | string | `gelu_tanh` |
+| `out` | BF16 [N,H] or FP32 [N,H] | Local weighted sum, with zero contribution from remote routes |
+
+The generated Python wrapper takes an explicit `None` between IDs and the
+activation when unsharded. Rebuild all C++ callers and bindings together.
+Without the map, G = E and IDs must be in [0,E). With the map, K must not
+exceed E. IDs outside [0,G) and invalid local rows produce NaN for the
+affected token. A valid remote route contributes zero, including for
+all-remote batches. There is no host synchronization for validating data.
+
+The projections and activation use BF16. As in a separate multiply and sum,
+round each weighted value to FP32 before accumulating in local top-k order.
+This differs from Transformers eager BF16 index addition in expert-ID order.
+Both whole-expert shards (with a map) and width shards (without a map) may
+return FP32 partials. The caller must reduce ranks and round to
+BF16 before applying the expert output normalization. This avoids local BF16
+rounding. Grouping by rank can still change the order of additions. The
+operator does not perform communication, normalization or shared-expert work.
+Check `tests/test_routed_experts.py` on the native device, including direct
+and packed routing, invalid IDs and FP32 partials.
+
+MetaX `Clip` follows `torch.clip` for scalar or one-element, same-dtype tensor
+bounds. `Softplus` follows `torch.nn.functional.softplus` with explicit beta
+and threshold. `Cast` follows same-shape floating-point `Tensor.to`.
+These providers accept FP32, FP16 and BF16 views up to rank 16.
+
+## Shared router and expert normalization
+
+The reference is the pair of operations in Transformers
+`transformers/models/gemma4/modeling_gemma4.py`, `Gemma4TextRouter.forward`
+and `Gemma4TextDecoderLayer.forward` before the routed experts.
+`FusedRouterExpertNorm` takes BF16 input [N,H], learned BF16 router scale [H],
+BF16 expert normalization weight [H], positive FP32 epsilon and an FP32
+multiplier. It writes two disjoint BF16 tensors [N,H]. The router rounds the
+normalized input and then the product with the learned scale before applying
+the multiplier. The expert path keeps the product with its own weight in FP32
+until normalization. Both reuse a single FP32 sum of squares. The operation
+does not do top-k selection, expert projection or collective communication.
+See `tests/test_fused_router_expert_norm.py` for the rounding and stride checks.

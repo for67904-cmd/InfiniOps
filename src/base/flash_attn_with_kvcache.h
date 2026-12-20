@@ -95,11 +95,11 @@ class FlashAttnWithKvcache : public Operator<FlashAttnWithKvcache> {
         q.size(2) == 0 || k_cache.size(0) == 0 || k_cache.size(1) == 0 ||
         k_cache.size(2) == 0 || q.size(2) % k_cache.size(2) != 0 ||
         q.size(3) == 0 || q.size(3) != k_cache.size(3) ||
-        // The 256 caps cover the pinned kernels; the MLA layout is exactly
+        // The 256 cap excludes static BF16 decode on Mars and MetaX. MLA is
         // the packed latent pair the MLA provider serves (576/512 for 021),
         // since every provider here reads K, V, and O through one head
         // dimension and any other differing k/v head dims stay rejected.
-        (q.size(3) == v_cache.size(3) && q.size(3) > 256) ||
+        (q.size(3) == v_cache.size(3) && q.size(3) > 256 && !WideDecode(q)) ||
         v_cache.size(3) == 0 ||
         (q.size(3) != v_cache.size(3) &&
          (q.size(3) != 576 || v_cache.size(3) != 512)) ||
@@ -367,12 +367,13 @@ class FlashAttnWithKvcache : public Operator<FlashAttnWithKvcache> {
            "dimensions");
     assert(q.size(2) % k_cache.size(2) == 0 && q.size(3) == k_cache.size(3) &&
            "`FlashAttnWithKvcache` requires compatible Q and KV heads");
-    assert(head_size_ > 0 &&
-           (q.size(3) == v_cache.size(3)
-                ? head_size_ <= 256
-                : (head_size_ == 576 && v_cache.size(3) == 512)) &&
-           "`FlashAttnWithKvcache` requires a head dimension no greater than "
-           "256, or the exact packed latent pair (576/512)");
+    assert(
+        head_size_ > 0 &&
+        (q.size(3) == v_cache.size(3)
+             ? (head_size_ <= 256 || WideDecode(q))
+             : (head_size_ == 576 && v_cache.size(3) == 512)) &&
+        "`FlashAttnWithKvcache` requires a head dimension no greater than "
+        "256, eligible 512 decode or the exact packed latent pair (576/512)");
     assert(v_cache.size(3) > 0 &&
            "`FlashAttnWithKvcache` requires a non-empty value head dimension");
     assert((out.shape() ==
@@ -514,6 +515,13 @@ class FlashAttnWithKvcache : public Operator<FlashAttnWithKvcache> {
                           std::optional<Tensor> softmax_lse) const = 0;
 
  protected:
+  static bool WideDecode(const Tensor& q) {
+    auto device = q.device().type();
+    return (device == Device::Type::kMars || device == Device::Type::kMetax) &&
+           q.size(0) == 1 && q.size(1) == 1 && q.size(3) == 512 &&
+           q.dtype() == DataType::kBFloat16;
+  }
+
   void ValidateIndexVector(const std::optional<Tensor>& tensor) const {
     if (!tensor.has_value()) {
       return;
