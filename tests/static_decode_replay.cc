@@ -80,13 +80,14 @@ int main(int argc, char** argv) {
       OK(rt::StreamEndCapture(stream, &g));
       OK(rt::GraphInstantiate(&exec, g));
 
-      for (int total : {2, 511, 512, 513, 514, 1024, 1025, 1026, 1280, 2}) {
+      for (int total : {1, 2, 511, 512, 513, 514, 1023, 1024, 1025, 1026,
+                        1279, 1280, 1, 2}) {
         OK(rt::Memcpy(t, &total, 4, rt::kMemcpyHostToDevice));
         OK(rt::GraphLaunch(exec, stream));
         OK(rt::StreamSynchronize(stream));
         OK(rt::Memcpy(dst.data(), out.data(), 2 * a, rt::kMemcpyDeviceToHost));
         for (int h = 0; h < 4; h++) {
-          int pos = h % 2;
+          int pos = total == 1 ? 0 : h % 2;
           while (left >= 0 && pos < total - left - 1) pos += 512;
           for (size_t j = 0; j < d; j++)
             if (dst[h * d + j] != kv[b + ((h / 2) * n + pos) * d + j]) {
