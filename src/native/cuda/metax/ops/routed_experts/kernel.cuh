@@ -45,7 +45,8 @@ T* Reserve(char* base, size_t& bytes, size_t count) {
 }
 
 struct Workspace {
-  int *counts, *offsets, *block_experts, *packed_routes, *route_to_slot;
+  int *local_ids, *counts, *offsets, *block_experts, *packed_routes,
+      *route_to_slot;
   uint16_t *packed_input, *gate_up, *activated, *down;
   const void **a, **b;
   void** c;
@@ -54,6 +55,7 @@ struct Workspace {
   Workspace(char* base, Shape shape) {
     const size_t blocks = shape.Blocks();
     const size_t slots = blocks * shape.Tile();
+    local_ids = Reserve<int>(base, bytes, shape.Routes());
     counts = offsets = block_experts = packed_routes = route_to_slot = nullptr;
     packed_input = nullptr;
     if (!shape.Direct()) {
@@ -75,7 +77,8 @@ struct Workspace {
 
 int Forward(mcblasHandle_t blas, mcStream_t stream, const uint16_t* input,
             const uint16_t* gate_up, const uint16_t* down, const int* ids,
-            const float* scores, int tokens, int experts, int top_k, int hidden,
-            int intermediate, char* workspace, size_t bytes, uint16_t* output);
+            const int* expert_map, int global_experts, const float* scores,
+            int tokens, int experts, int top_k, int hidden, int intermediate,
+            char* workspace, size_t bytes, bool fp32_partial, void* output);
 
 }  // namespace infini::ops::metax_routed_experts

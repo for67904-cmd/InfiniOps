@@ -15,6 +15,16 @@ __device__ inline uint16_t Pack(float value) {
 
 // Each route reserves a unique row within its expert. The order within an
 // expert is immaterial because Combine reads the original top-k order.
+// Distinguish an invalid global ID from a valid non-local expert.
+static __global__ void MapRoutes(const int* ids, const int* expert_map,
+                                 int routes, int global_experts,
+                                 int* local_ids) {
+  const int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= routes) return;
+  const int id = ids[i];
+  local_ids[i] = (id >= 0 && id < global_experts) ? expert_map[id] : -2;
+}
+
 static __global__ void CountRoutes(const int* ids, int routes, int experts,
                                    int* counts, int* route_to_slot) {
   const int route = blockIdx.x * blockDim.x + threadIdx.x;
@@ -93,12 +103,14 @@ static __global__ void Activate(const uint16_t* gate_up, int intermediate,
 
 static __global__ void Combine(const uint16_t* down, const int* route_to_slot,
                                const int* ids, int experts, const float* scores,
-                               int top_k, int hidden, uint16_t* output) {
+                               int top_k, int hidden, bool mapped,
+                               bool fp32_partial, void* output) {
   const int token = blockIdx.x;
   for (int column = threadIdx.x; column < hidden; column += blockDim.x) {
     float total = 0;
     for (int k = 0; k < top_k; ++k) {
       const int route = token * top_k + k;
+      if (mapped && ids[route] == -1) continue;
       if (ids[route] < 0 || ids[route] >= experts) {
         total = NAN;
         break;
@@ -107,7 +119,12 @@ static __global__ void Combine(const uint16_t* down, const int* route_to_slot,
       total += scores[route] *
                Unpack(down[static_cast<size_t>(slot) * hidden + column]);
     }
-    output[static_cast<size_t>(token) * hidden + column] = Pack(total);
+    // Keep local partials in FP32 until the caller has reduced the ranks.
+    const size_t index = static_cast<size_t>(token) * hidden + column;
+    if (fp32_partial)
+      static_cast<float*>(output)[index] = total;
+    else
+      static_cast<uint16_t*>(output)[index] = Pack(total);
   }
 }
 
@@ -130,16 +147,25 @@ inline mcblasStatus_t Project(mcblasHandle_t blas, mcStream_t stream,
 
 int Forward(mcblasHandle_t blas, mcStream_t stream, const uint16_t* input,
             const uint16_t* gate_up, const uint16_t* down, const int* ids,
-            const float* scores, int tokens, int experts, int top_k, int hidden,
-            int intermediate, char* workspace, size_t bytes, uint16_t* output) {
+            const int* expert_map, int global_experts, const float* scores,
+            int tokens, int experts, int top_k, int hidden, int intermediate,
+            char* workspace, size_t bytes, bool fp32_partial, void* output) {
   const Shape shape{tokens, experts, top_k, hidden, intermediate};
-  if (!shape.Valid() || !workspace) return MCBLAS_STATUS_INVALID_VALUE;
+  if (!shape.Valid() || !workspace || !output || (fp32_partial && !expert_map))
+    return MCBLAS_STATUS_INVALID_VALUE;
   const Workspace ws(workspace, shape);
   if (bytes < ws.bytes) return MCBLAS_STATUS_INVALID_VALUE;
   auto status = mcblasSetStream(blas, stream);
   if (status != MCBLAS_STATUS_SUCCESS) return status;
   const int blocks = shape.Blocks();
   const int slots = blocks * shape.Tile();
+  if (expert_map) {
+    MapRoutes<<<(shape.Routes() + kThreads - 1) / kThreads, kThreads, 0,
+                stream>>>(ids, expert_map, shape.Routes(), global_experts,
+                          ws.local_ids);
+    if (mcGetLastError() != mcSuccess) return MCBLAS_STATUS_EXECUTION_FAILED;
+    ids = ws.local_ids;
+  }
   const int* block_experts = ids;
   const uint16_t* packed_input = input;
   if (!shape.Direct()) {
@@ -175,7 +201,8 @@ int Forward(mcblasHandle_t blas, mcStream_t stream, const uint16_t* input,
                    0, intermediate, hidden, down, ws.activated, ws.down, ws);
   if (status != MCBLAS_STATUS_SUCCESS) return status;
   Combine<<<tokens, kThreads, 0, stream>>>(
-      ws.down, ws.route_to_slot, ids, experts, scores, top_k, hidden, output);
+      ws.down, ws.route_to_slot, ids, experts, scores, top_k, hidden,
+      expert_map != nullptr, fp32_partial, output);
   return mcGetLastError() == mcSuccess ? MCBLAS_STATUS_SUCCESS
                                        : MCBLAS_STATUS_EXECUTION_FAILED;
 }

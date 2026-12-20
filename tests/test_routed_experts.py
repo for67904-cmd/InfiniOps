@@ -24,6 +24,7 @@ def test_routed_experts(tokens, device, implementation_index):
         down,
         scores,
         ids,
+        None,
         "gelu_tanh",
         out,
         stream=get_stream(device),
@@ -68,6 +69,7 @@ def test_gemma_routing_boundary(tokens, device, implementation_index):
         down,
         scores,
         ids,
+        None,
         "gelu_tanh",
         out,
         stream=get_stream(device),
@@ -77,3 +79,93 @@ def test_gemma_routing_boundary(tokens, device, implementation_index):
     projected = (8 * x[:, 1:2].float() * (ids.float() + 1)).bfloat16()
     expected[:, 0] = (projected.float() * scores).sum(dim=1).bfloat16()
     torch.testing.assert_close(out, expected, atol=0, rtol=0)
+
+
+@pytest.mark.parametrize("tokens", [1, 2, 3, 33, 257])
+@pytest.mark.parametrize("rank", [0, 1])
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32])
+def test_routed_experts_local_map(tokens, rank, dtype, device, implementation_index):
+    """Check mixed ownership, all-remote tokens and both dispatch layouts."""
+    e, k, h = 8, 4, 32
+    opts = dict(device=device, dtype=torch.bfloat16)
+    x = torch.ones(tokens, h, **opts)
+    gu = torch.zeros(e, 2 * h, h, **opts)
+    gu[:, 0, 0] = 8
+    gu[:, h, 0] = 1
+    down = torch.zeros(e, h, h, **opts)
+    down[:, 0, 0] = torch.arange(1, e + 1, device=device) + e * rank
+    ids = torch.tensor(
+        [[0, 7, 8, 15], [0, 1, 2, 3], [8, 9, 10, 11]], device=device, dtype=torch.int32
+    ).repeat((tokens + 2) // 3, 1)[:tokens]
+    scores = (
+        torch.arange(1, k + 1, device=device, dtype=torch.float32).repeat(tokens, 1)
+        / 16
+    )
+    mapping = torch.full((2 * e,), -1, device=device, dtype=torch.int32)
+    mapping[rank * e : (rank + 1) * e] = torch.arange(
+        e, device=device, dtype=torch.int32
+    )
+    out = torch.empty_like(x, dtype=dtype)
+    infini.ops.routed_experts(
+        x,
+        gu,
+        down,
+        scores,
+        ids,
+        mapping,
+        "gelu_tanh",
+        out,
+        stream=get_stream(device),
+        implementation_index=implementation_index,
+    )
+    expected = torch.zeros_like(out)
+    expected[:, 0] = (
+        (scores * (ids.float() + 1) * 8 * ((ids >= e * rank) & (ids < e * (rank + 1))))
+        .sum(1)
+        .to(dtype)
+    )
+    torch.testing.assert_close(out, expected, atol=0, rtol=0)
+
+
+@pytest.mark.parametrize("tokens", [1, 5])
+@pytest.mark.parametrize("first_id", [1, 0, -1, 4])
+def test_local_partial_precision_and_invalid_ids(
+    tokens, first_id, device, implementation_index
+):
+    """Keep the local sum in FP32 and distinguish remote from invalid IDs."""
+    h = 32
+    options = dict(device=device, dtype=torch.bfloat16)
+    x = torch.ones(tokens, h, **options)
+    gu = torch.zeros(2, 2 * h, h, **options)
+    gu[:, 0, 0] = 8
+    gu[:, h, 0] = 1
+    down = torch.zeros(2, h, h, **options)
+    down[:, 0, 0] = 1
+    mapping = torch.tensor([-1, 0, 1, -1], device=device, dtype=torch.int32)
+    ids = torch.tensor([[1, 3]] * tokens, device=device, dtype=torch.int32)
+    ids[0, 0] = first_id
+    scores = torch.full(
+        (tokens, 2), 0.25 + 1 / 4096, device=device, dtype=torch.float32
+    )
+    out = torch.empty_like(x, dtype=torch.float32)
+    infini.ops.routed_experts(
+        x,
+        gu,
+        down,
+        scores,
+        ids,
+        mapping,
+        "gelu_tanh",
+        out,
+        stream=get_stream(device),
+        implementation_index=implementation_index,
+    )
+    expected = torch.zeros_like(out)
+    expected[:, 0] = 2 + 1 / 512
+
+    if first_id == 0:
+        expected[0] = 0
+    elif first_id in (-1, 4):
+        expected[0] = float("nan")
+
+    torch.testing.assert_close(out, expected, atol=0, rtol=0, equal_nan=True)
