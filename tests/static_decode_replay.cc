@@ -13,7 +13,11 @@ using namespace infini::ops;
 int main(int argc, char** argv) {
   if (argc > 2) return 1;
   const int64_t splits = argc == 2 ? std::stoi(argv[1]) : 0;
+#if defined(WITH_METAX)
+  auto type = Device::Type::kMetax;
+#else
   auto type = Device::Type::kMars;
+#endif
   infini::rt::DeviceGuard guard{type, 0};
   Device dev{type, 0};
   rt::Stream stream = nullptr;
@@ -80,8 +84,8 @@ int main(int argc, char** argv) {
       OK(rt::StreamEndCapture(stream, &g));
       OK(rt::GraphInstantiate(&exec, g));
 
-      for (int total : {1, 2, 511, 512, 513, 514, 1023, 1024, 1025, 1026,
-                        1279, 1280, 1, 2}) {
+      for (int total : {1, 2, 511, 512, 513, 514, 1023, 1024, 1025, 1026, 1279,
+                        1280, 1, 2}) {
         OK(rt::Memcpy(t, &total, 4, rt::kMemcpyHostToDevice));
         OK(rt::GraphLaunch(exec, stream));
         OK(rt::StreamSynchronize(stream));

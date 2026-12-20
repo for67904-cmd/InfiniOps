@@ -475,6 +475,12 @@ if(WITH_THEAD)
 endif()
 
 if(WITH_METAX)
+    option(INFINIOPS_METAX_MC_FLASH "Use mcFlashAttn for BF16 static decode" OFF)
+    if(INFINIOPS_METAX_MC_FLASH)
+        find_library(MACA_FLASH_LIB NAMES mcFlashAttn HINTS "${MACA_PATH}/lib" REQUIRED)
+        target_link_libraries(infiniops PRIVATE ${MACA_FLASH_LIB})
+        target_compile_definitions(infiniops PRIVATE INFINIOPS_METAX_MC_FLASH=1)
+    endif()
     set(METAX_PATTERNS
         "native/cuda/*.cc"
         "native/cuda/*.cpp"
