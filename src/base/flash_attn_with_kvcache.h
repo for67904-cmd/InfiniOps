@@ -95,11 +95,11 @@ class FlashAttnWithKvcache : public Operator<FlashAttnWithKvcache> {
         q.size(2) == 0 || k_cache.size(0) == 0 || k_cache.size(1) == 0 ||
         k_cache.size(2) == 0 || q.size(2) % k_cache.size(2) != 0 ||
         q.size(3) == 0 || q.size(3) != k_cache.size(3) ||
-        // The 256 cap excludes static BF16 decode on Mars and MetaX. MLA is
+        // The 256 cap excludes static BF16 attention on Mars and MetaX. MLA is
         // the packed latent pair the MLA provider serves (576/512 for 021),
         // since every provider here reads K, V, and O through one head
         // dimension and any other differing k/v head dims stay rejected.
-        (q.size(3) == v_cache.size(3) && q.size(3) > 256 && !WideDecode(q)) ||
+        (q.size(3) == v_cache.size(3) && q.size(3) > 256 && !WideStatic(q, k_cache)) ||
         v_cache.size(3) == 0 ||
         (q.size(3) != v_cache.size(3) &&
          (q.size(3) != 576 || v_cache.size(3) != 512)) ||
@@ -370,10 +370,10 @@ class FlashAttnWithKvcache : public Operator<FlashAttnWithKvcache> {
     assert(
         head_size_ > 0 &&
         (q.size(3) == v_cache.size(3)
-             ? (head_size_ <= 256 || WideDecode(q))
+             ? (head_size_ <= 256 || WideStatic(q, k_cache))
              : (head_size_ == 576 && v_cache.size(3) == 512)) &&
         "`FlashAttnWithKvcache` requires a head dimension no greater than "
-        "256, eligible 512 decode or the exact packed latent pair (576/512)");
+        "256, eligible static 512 attention or the exact packed latent pair (576/512)");
     assert(v_cache.size(3) > 0 &&
            "`FlashAttnWithKvcache` requires a non-empty value head dimension");
     assert((out.shape() ==
@@ -515,10 +515,11 @@ class FlashAttnWithKvcache : public Operator<FlashAttnWithKvcache> {
                           std::optional<Tensor> softmax_lse) const = 0;
 
  protected:
-  static bool WideDecode(const Tensor& q) {
+  static bool WideStatic(const Tensor& q, const Tensor& cache) {
     auto device = q.device().type();
     return (device == Device::Type::kMars || device == Device::Type::kMetax) &&
-           q.size(0) == 1 && q.size(1) == 1 && q.size(3) == 512 &&
+           q.size(0) == 1 && q.size(3) == 512 &&
+           (q.size(1) == 1 || q.size(1) == cache.size(1)) &&
            q.dtype() == DataType::kBFloat16;
   }
 

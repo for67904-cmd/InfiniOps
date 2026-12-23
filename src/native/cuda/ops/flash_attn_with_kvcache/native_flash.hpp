@@ -34,15 +34,39 @@ inline size_t Workspace(int heads, int dim, int splits) {
   size_t rows = size_t(heads) * splits;
   return base + Aligned(rows * sizeof(float)) + rows * dim * sizeof(float);
 }
+using Desc = std::unique_ptr<::Tensor, decltype(&release_tensor)>;
+inline Desc wrap(Tensor_t p) {
+  if (!p) throw std::runtime_error("FlashAttention tensor creation failed");
+  return Desc(p, &release_tensor);
+}
+
+// Use the physical head stride even when the active prefix is shorter than
+// the allocated cache. No transpose or repeated GQA heads are needed.
+inline void Prefill(const void* q, const void* k, const void* v, void* out,
+                    void* workspace, int n, int heads, int kv, int dim,
+                    int head_stride, int left, void* stream) {
+  auto cache = [&](const void* p) {
+    return wrap(make_tensor4d(const_cast<void*>(p), kBF16, 1, n, kv, dim,
+                              kv * head_stride, dim, head_stride, 1));
+  };
+  auto query = wrap(
+      make_contiguous_tensor4d(const_cast<void*>(q), kBF16, 1, n, heads, dim));
+  auto key = cache(k), value = cache(v);
+  auto result = wrap(make_contiguous_tensor4d(out, kBF16, 1, n, heads, dim));
+  auto lse = wrap(make_contiguous_tensor3d(workspace, kFP32, 1, heads, n));
+  auto status = mha_fwd(1, n, heads, n, kv, dim, query.get(), key.get(),
+                        value.get(), result.get(), nullptr, nullptr, lse.get(),
+                        nullptr, nullptr, 0.f, 1.f, true, left, -1,
+                        static_cast<Stream>(stream));
+  if (status != kSuccess)
+    throw std::runtime_error("FlashAttention prefill failed: " +
+                             std::to_string(int(status)));
+}
+
 inline void Run(const void* q, const void* k, const void* v,
                 const void* lengths, void* out, void* workspace, int heads,
                 int kv, int dim, int capacity, int left, void* stream,
                 int splits) {
-  using Desc = std::unique_ptr<::Tensor, decltype(&release_tensor)>;
-  auto wrap = [](Tensor_t p) {
-    if (!p) throw std::runtime_error("FlashAttention tensor creation failed");
-    return Desc(p, &release_tensor);
-  };
   constexpr auto bf = kBF16;
   auto cache = [&](const void* p) {
     return wrap(make_tensor4d(const_cast<void*>(p), bf, 1, capacity, kv, dim,
