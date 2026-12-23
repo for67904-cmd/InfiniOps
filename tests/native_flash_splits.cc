@@ -26,9 +26,10 @@ float decode(uint16_t x) {
 }
 int measure(int d, int s, const std::string& model) {
   if ((d != 256 && d != 512) || s < 1 || s > 32) return 1;
-  const bool big = model == "31B";
-  const int h = big ? 32 : 8, n = big ? 2048 : 4096;
-  const int kv = big ? (d == 256 ? 16 : 4) : (model == "E4B" ? 2 : 1);
+  const bool big = model == "31B" || model == "31B-TP2";
+  const int tp = model == "31B-TP2" ? 2 : 1;
+  const int h = big ? 32 / tp : 8, n = big ? 2048 : 4096;
+  const int kv = big ? (d == 256 ? 16 : 4) / tp : (model == "E4B" ? 2 : 1);
   const int window = big ? 1024 : 512;
   int a = h * d, b = kv * n * d;
   size_t bytes = Workspace(h, d, s);
@@ -119,7 +120,9 @@ int measure(int d, int s, const std::string& model) {
 int main(int argc, char** argv) {
   if (argc != 3 && argc != 4) return 1;
   std::string model = argc == 4 ? argv[3] : "E2B";
-  if (model != "E2B" && model != "E4B" && model != "31B") return 1;
+  if (model != "E2B" && model != "E4B" && model != "31B" &&
+      model != "31B-TP2")
+    return 1;
   int d = std::stoi(argv[1]);
   if (std::string(argv[2]) == "scan") {
     for (int s : {1, 2, 3, 4, 6, 8, 12, 16, 24, 32}) {

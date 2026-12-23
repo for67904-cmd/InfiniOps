@@ -6,6 +6,11 @@ namespace infini::ops::native_flash {
 constexpr int SelectSplits(std::string_view device, int heads, int kv, int dim,
                            int capacity, int left) {
   if (device != "Mars X203") return 1;
+  // 31B TP=2 uses rank-local Q/KV heads.
+  if (heads == 16 && capacity == 2048) {
+    if (dim == 256 && kv == 8 && left == 1023) return 32;
+    if (dim == 512 && kv == 2 && left == -1) return 6;
+  }
   if (heads == 8 && (kv == 1 || kv == 2) && capacity == 4096) {
     if (dim == 256 && left == 511) return 32;
     if (dim == 512 && left == -1) return 12;
