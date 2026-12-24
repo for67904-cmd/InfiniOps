@@ -20,6 +20,14 @@ class Operator<Mul, Device::Type::kAscend> : public Mul {
         oth_cache_(other),
         out_cache_(out) {}
 
+  Operator(const Tensor input, const double alpha, Tensor out)
+      : Mul(input, alpha, out),
+        in_cache_(input),
+        out_cache_(out),
+        scalar_storage_(static_cast<float>(alpha)) {
+    scalar_ = aclCreateScalar(&scalar_storage_, ACL_FLOAT);
+  }
+
   ~Operator() {
     if (!ascend::IsAclRuntimeAlive()) return;
 
@@ -27,6 +35,8 @@ class Operator<Mul, Device::Type::kAscend> : public Mul {
     in_cache_.release();
     oth_cache_.release();
     out_cache_.release();
+
+    if (scalar_) aclDestroyScalar(scalar_);
   }
 
   bool capture_safe() const override { return true; }
@@ -53,6 +63,26 @@ class Operator<Mul, Device::Type::kAscend> : public Mul {
     aclnnMul(arena.buf, ws_size_, executor_, stream);
   }
 
+  void operator()(const Tensor input, const double /*alpha*/,
+                  Tensor out) const override {
+    auto stream = static_cast<aclrtStream>(stream_);
+    auto t_in = in_cache_.get(const_cast<void*>(input.data()));
+    auto t_out = out_cache_.get(out.data());
+
+    if (!muls_executor_) {
+      aclnnMulsGetWorkspaceSize(t_in, scalar_, t_out, &muls_ws_,
+                                &muls_executor_);
+      aclSetAclOpExecutorRepeatable(muls_executor_);
+    } else {
+      aclSetInputTensorAddr(muls_executor_, 0, t_in,
+                            const_cast<void*>(input.data()));
+      aclSetOutputTensorAddr(muls_executor_, 0, t_out, out.data());
+    }
+
+    auto& arena = ascend::GetWorkspacePool().Ensure(stream, muls_ws_);
+    aclnnMuls(arena.buf, muls_ws_, muls_executor_, stream);
+  }
+
  private:
   mutable ascend::AclTensorCache in_cache_;
 
@@ -63,6 +93,14 @@ class Operator<Mul, Device::Type::kAscend> : public Mul {
   mutable aclOpExecutor* executor_ = nullptr;
 
   mutable uint64_t ws_size_ = 0;
+
+  float scalar_storage_ = 1.0f;
+
+  aclScalar* scalar_ = nullptr;
+
+  mutable aclOpExecutor* muls_executor_ = nullptr;
+
+  mutable uint64_t muls_ws_ = 0;
 };
 
 }  // namespace infini::ops

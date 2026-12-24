@@ -81,12 +81,17 @@ class WorkspacePool {
         assert(ret == ACL_SUCCESS && "`WorkspacePool`: `aclrtMalloc` failed");
       }
 
-      // CANN RI graphs capture the raw workspace address. A graph may outlive
-      // a later arena growth, so freeing the old allocation here would leave
-      // the captured graph with a dangling pointer. Keep old generations alive
-      // until the process-level pool is destroyed.
       if (arena->buf != nullptr) {
-        retained_arenas_.push_back(*arena);
+        if (capturing_) {
+          // CANN RI graphs capture the raw workspace address. Keep old
+          // generations alive while capture is active.
+          retained_arenas_.push_back(*arena);
+        } else {
+          if (stream != nullptr) {
+            aclrtSynchronizeStream(stream);
+          }
+          aclrtFree(arena->buf);
+        }
       }
 
       arena->buf = new_buf;

@@ -21,11 +21,22 @@ class Operator<Gemm, Device::Type::kAscend> : public Gemm {
       : Gemm(a, b, c, alpha, beta, trans_a, trans_b, y),
         batched_{batch_count_ > 1},
         alpha_val_{alpha.value_or(1.0f)},
-        beta_val_{0.0f},
-        self_cache_(y),
-        a_cache_(a, trans_a_),
-        b_cache_(b, trans_b_),
-        out_cache_(y) {
+        beta_val_{0.0f} {
+    if (batched_) {
+      self_cache_ = ascend::AclTensorCache(y);
+      a_cache_ = ascend::AclTensorCache(a, trans_a_);
+      b_cache_ = ascend::AclTensorCache(b, trans_b_);
+      out_cache_ = ascend::AclTensorCache(y);
+    } else {
+      // ACLNN Addmm operates on 2D matrices. Collapse leading dimensions
+      // (including singleton batch dims and multi-axis attention tensors)
+      // while preserving the last-two-dimension layout.
+      const auto y2 = CollapseTo2D(y);
+      self_cache_ = ascend::AclTensorCache(y2);
+      a_cache_ = ascend::AclTensorCache(CollapseTo2D(a), trans_a_);
+      b_cache_ = ascend::AclTensorCache(CollapseTo2D(b), trans_b_);
+      out_cache_ = ascend::AclTensorCache(y2);
+    }
     alpha_scalar_ = aclCreateScalar(&alpha_val_, ACL_FLOAT);
     beta_scalar_ = aclCreateScalar(&beta_val_, ACL_FLOAT);
   }
@@ -97,6 +108,18 @@ class Operator<Gemm, Device::Type::kAscend> : public Gemm {
   }
 
  private:
+  static Tensor CollapseTo2D(const Tensor& t) {
+    const auto ndim = t.ndim();
+    if (ndim <= 2) return t;
+    const auto cols = t.size(ndim - 1);
+    const auto rows = cols == 0 ? 0 : t.numel() / cols;
+    return Tensor{const_cast<void*>(t.data()),
+                  Tensor::Shape{rows, cols},
+                  t.dtype(),
+                  t.device(),
+                  Tensor::Strides{t.stride(ndim - 2), t.stride(ndim - 1)}};
+  }
+
   bool batched_;
 
   float alpha_val_;
