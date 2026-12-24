@@ -300,3 +300,22 @@ the multiplier. The expert path keeps the product with its own weight in FP32
 until normalization. Both reuse a single FP32 sum of squares. The operation
 does not do top-k selection, expert projection or collective communication.
 See `tests/test_fused_router_expert_norm.py` for the rounding and stride checks.
+
+## MetaX BF16 logit softcapping
+
+`LogitSoftcap` is a custom in-place fusion of three tensor operations.
+The reference is `Gemma4ForConditionalGeneration.forward` in
+`transformers/models/gemma4/modeling_gemma4.py` (Transformers 5.24.1).
+The reference computes `torch.tanh(logits / cap) * cap` before sampling.
+
+| Argument in call order | Contract |
+| --- | --- |
+| `input` | Contiguous BF16 scores on MetaX, typically [batch, sequence, vocabulary] or a shard of the vocabulary. The element count must fit a positive signed 32-bit integer. |
+| `cap` | Finite positive scalar, passed as FP32. The caller handles disabled softcapping. |
+| `out` | Same shape, strides, device, dtype and data pointer as `input`. The result overwrites the scores. |
+
+The kernel preserves a BF16 rounding step after division, hyperbolic tangent
+and multiplication. It performs no inter-rank communication and provides
+no gradient. The generated Python entry point is `infini.ops.logit_softcap`.
+See `tests/test_logit_softcap.py` for comparisons against PyTorch on all
+finite BF16 inputs at three caps and for checks at block boundaries.
