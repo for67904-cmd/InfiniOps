@@ -14,6 +14,12 @@ class Operator<TopkSoftmax, Device::Type::kMars, 0>
     : public CudaTopkSoftmax<Runtime<Device::Type::kMars>> {
  public:
   using CudaTopkSoftmax<Runtime<Device::Type::kMars>>::CudaTopkSoftmax;
+
+  // The single-row launch reads routing logits from fixed device buffers.
+  bool capture_safe() const override {
+    return num_tokens_ == 1 && input_dtype_ == DataType::kBFloat16 &&
+           index_dtype_ == DataType::kInt32 && renormalize_;
+  }
 };
 
 }  // namespace infini::ops
