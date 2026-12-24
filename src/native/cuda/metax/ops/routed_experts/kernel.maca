@@ -85,6 +85,33 @@ static __global__ void SetPointers(const int* block_experts, int blocks,
   c[block] = output + static_cast<size_t>(block) * tile * out;
 }
 
+// The direct layout keeps every route in its original slot. Both pointer
+// lists are independent of the projection results, including for remote IDs.
+static __global__ void PrepareDirect(const int* ids, const int* expert_map,
+                                     int global_experts, int experts,
+                                     int routes, int top_k, int hidden,
+                                     int intermediate, const uint16_t* input,
+                                     const uint16_t* gate_up,
+                                     const uint16_t* down, Workspace ws) {
+  const int slot = blockIdx.x * blockDim.x + threadIdx.x;
+  if (slot >= routes) return;
+  int id = ids[slot];
+  if (expert_map) {
+    id = (id >= 0 && id < global_experts) ? expert_map[id] : -2;
+    ws.local_ids[slot] = id;
+  }
+  // Match `SetPointers` for unused slots. `Combine` distinguishes -1 from -2.
+  const size_t expert = (id >= 0 && id < experts) ? id : 0;
+  const size_t stride = static_cast<size_t>(hidden) * intermediate;
+  const size_t row = static_cast<size_t>(slot);
+  ws.a[slot] = gate_up + expert * stride * 2;
+  ws.b[slot] = input + (row / top_k) * hidden;
+  ws.c[slot] = ws.gate_up + row * 2 * intermediate;
+  ws.a[slot + routes] = down + expert * stride;
+  ws.b[slot + routes] = ws.activated + row * intermediate;
+  ws.c[slot + routes] = ws.down + row * hidden;
+}
+
 static __global__ void Activate(const uint16_t* gate_up, int intermediate,
                                 uint16_t* activated) {
   const int slot = blockIdx.x;
@@ -136,15 +163,19 @@ inline mcblasStatus_t Project(mcblasHandle_t blas, mcStream_t stream,
                               const int* block_experts, int routes_per_input,
                               int in, int out, const uint16_t* weights,
                               const uint16_t* input, uint16_t* output,
-                              const Workspace& ws) {
-  SetPointers<<<(blocks + kThreads - 1) / kThreads, kThreads, 0, stream>>>(
-      block_experts, blocks, tile, experts, routes_per_input, in, out, weights,
-      input, output, ws.a, ws.b, ws.c);
-  if (mcGetLastError() != mcSuccess) return MCBLAS_STATUS_EXECUTION_FAILED;
+                              const Workspace& ws, int pointer_offset) {
+  if (pointer_offset < 0) {
+    SetPointers<<<(blocks + kThreads - 1) / kThreads, kThreads, 0, stream>>>(
+        block_experts, blocks, tile, experts, routes_per_input, in, out,
+        weights, input, output, ws.a, ws.b, ws.c);
+    if (mcGetLastError() != mcSuccess) return MCBLAS_STATUS_EXECUTION_FAILED;
+    pointer_offset = 0;
+  }
   const float alpha = 1.0f, beta = 0.0f;
   return mcblasGemmBatchedEx(blas, MCBLAS_OP_T, MCBLAS_OP_N, out, tile, in,
-                             &alpha, ws.a, MACA_R_16BF, in, ws.b, MACA_R_16BF,
-                             in, &beta, ws.c, MACA_R_16BF, out, blocks,
+                             &alpha, ws.a + pointer_offset, MACA_R_16BF, in,
+                             ws.b + pointer_offset, MACA_R_16BF, in, &beta,
+                             ws.c + pointer_offset, MACA_R_16BF, out, blocks,
                              MCBLAS_COMPUTE_32F, MCBLAS_GEMM_DEFAULT);
 }
 
@@ -162,7 +193,13 @@ int Forward(mcblasHandle_t blas, mcStream_t stream, const uint16_t* input,
   if (status != MCBLAS_STATUS_SUCCESS) return status;
   const int blocks = shape.Blocks();
   const int slots = blocks * shape.Tile();
-  if (expert_map) {
+  if (shape.Direct()) {
+    PrepareDirect<<<(blocks + kThreads - 1) / kThreads, kThreads, 0, stream>>>(
+        ids, expert_map, global_experts, experts, blocks, top_k, hidden,
+        intermediate, input, gate_up, down, ws);
+    if (mcGetLastError() != mcSuccess) return MCBLAS_STATUS_EXECUTION_FAILED;
+    if (expert_map) ids = ws.local_ids;
+  } else if (expert_map) {
     MapRoutes<<<(shape.Routes() + kThreads - 1) / kThreads, kThreads, 0,
                 stream>>>(ids, expert_map, shape.Routes(), global_experts,
                           ws.local_ids);
@@ -193,15 +230,17 @@ int Forward(mcblasHandle_t blas, mcStream_t stream, const uint16_t* input,
     block_experts = ws.block_experts;
     packed_input = ws.packed_input;
   }
-  status = Project(blas, stream, blocks, shape.Tile(), experts, block_experts,
-                   shape.Direct() ? top_k : 0, hidden, 2 * intermediate,
-                   gate_up, packed_input, ws.gate_up, ws);
+  status =
+      Project(blas, stream, blocks, shape.Tile(), experts, block_experts,
+              shape.Direct() ? top_k : 0, hidden, 2 * intermediate, gate_up,
+              packed_input, ws.gate_up, ws, shape.Direct() ? 0 : -1);
   if (status != MCBLAS_STATUS_SUCCESS) return status;
   Activate<<<slots, kThreads, 0, stream>>>(ws.gate_up, intermediate,
                                            ws.activated);
   if (mcGetLastError() != mcSuccess) return MCBLAS_STATUS_EXECUTION_FAILED;
   status = Project(blas, stream, blocks, shape.Tile(), experts, block_experts,
-                   0, intermediate, hidden, down, ws.activated, ws.down, ws);
+                   0, intermediate, hidden, down, ws.activated, ws.down, ws,
+                   shape.Direct() ? blocks : -1);
   if (status != MCBLAS_STATUS_SUCCESS) return status;
   Combine<<<tokens, kThreads, 0, stream>>>(
       ws.down, ws.route_to_slot, ids, experts, scores, top_k, hidden,

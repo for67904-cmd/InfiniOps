@@ -69,9 +69,11 @@ struct Workspace {
     gate_up = Reserve<uint16_t>(base, bytes, slots * shape.intermediate * 2);
     activated = Reserve<uint16_t>(base, bytes, slots * shape.intermediate);
     down = Reserve<uint16_t>(base, bytes, slots * shape.hidden);
-    a = Reserve<const void*>(base, bytes, blocks);
-    b = Reserve<const void*>(base, bytes, blocks);
-    c = Reserve<void*>(base, bytes, blocks);
+    // Direct routes can prepare both GEMM pointer lists in a single launch.
+    const size_t pointers = shape.Direct() ? 2 * blocks : blocks;
+    a = Reserve<const void*>(base, bytes, pointers);
+    b = Reserve<const void*>(base, bytes, pointers);
+    c = Reserve<void*>(base, bytes, pointers);
   }
 };
 
