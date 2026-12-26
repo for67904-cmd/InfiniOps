@@ -49,7 +49,14 @@ class Operator<RoutedExperts, Device::Type::kMars, 0> : public RoutedExperts {
     return mars_routed_experts::Workspace(nullptr, shape()).bytes;
   }
 
-  bool capture_safe() const override { return false; }
+  // Direct dispatch has a fixed batched GEMM launch for each projection.
+  // SetPointers reads the live route IDs on the device at each replay.
+  // As for GEMM, warm up on the owning thread before stream capture. The
+  // recorder reserves the entire workspace for the graph's lifetime.
+  bool capture_safe() const override {
+    const auto dims = shape();
+    return dims.Valid() && dims.Direct();
+  }
 
   void operator()(const Tensor hidden, const Tensor gate_up, const Tensor down,
                   const Tensor scores, const Tensor ids,

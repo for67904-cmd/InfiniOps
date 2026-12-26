@@ -49,7 +49,13 @@ class Operator<RoutedExperts, Device::Type::kMetax, 0> : public RoutedExperts {
     return metax_routed_experts::Workspace(nullptr, shape()).bytes;
   }
 
-  bool capture_safe() const override { return false; }
+  // PrepareDirect rebuilds both batched GEMM pointer lists from live IDs.
+  // The graph owner supplies stable workspace and warms the BLAS handle
+  // on its recording thread before capture.
+  bool capture_safe() const override {
+    const auto dims = shape();
+    return dims.Valid() && dims.Direct();
+  }
 
   void operator()(const Tensor hidden, const Tensor gate_up, const Tensor down,
                   const Tensor scores, const Tensor ids,

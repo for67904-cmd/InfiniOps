@@ -10,6 +10,14 @@ class Operator<Cast, Device::Type::kMetax, 0> : public Cast {
  public:
   using Cast::Cast;
 
+  bool capture_safe() const override {
+    return output_size_ > 0 && is_input_contiguous_ && is_out_contiguous_ &&
+           ((input_dtype_ == DataType::kBFloat16 &&
+             out_dtype_ == DataType::kFloat32) ||
+            (input_dtype_ == DataType::kFloat32 &&
+             out_dtype_ == DataType::kBFloat16));
+  }
+
   static bool supports(const Tensor input, Tensor out) {
     return metax_transform::Compatible(input, out);
   }
