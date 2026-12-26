@@ -1,45 +1,44 @@
 #pragma once
+
+#include <algorithm>
 #include <string_view>
+
 namespace infini::ops::native_flash {
+
+// Target parallel work (local query heads x splits), capped per head.
+// Calibrated on the single-row BF16 decode scans. These are tuning
+// parameters, not limits on the supported shapes or the explicit API.
+struct SplitBudget {
+  int target;
+  int limit;
+};
+
+constexpr int SelectSplits(std::string_view device, int heads, int kv, int dim,
+                           int capacity, int left) {
 #if defined(WITH_MARS) && defined(INFINIOPS_MARS_HC_FLASH)
-// X203, static single-row BF16 decode. Only dispatch measured layouts.
-constexpr int SelectSplits(std::string_view device, int heads, int kv, int dim,
-                           int capacity, int left) {
   if (device != "Mars X203") return 1;
-  // 31B TP=2 uses rank-local Q/KV heads.
-  if (heads == 16 && capacity == 2048) {
-    if (dim == 256 && kv == 8 && left == 1023) return 32;
-    if (dim == 512 && kv == 2 && left == -1) return 6;
-  }
-  if (heads == 8 && (kv == 1 || kv == 2) && capacity == 4096) {
-    if (dim == 256 && left == 511) return 32;
-    if (dim == 512 && left == -1) return 12;
-  }
-  if (heads == 32 && capacity == 2048) {
-    if (dim == 256 && kv == 16 && left == 1023) return 16;
-    if (dim == 512 && kv == 4 && left == -1) return 3;
-  }
-  return 1;
-}
+  constexpr SplitBudget narrow{512, 32}, wide{96, 12};
 #elif defined(WITH_METAX) && defined(INFINIOPS_METAX_MC_FLASH)
-// C550, MACA 3.10.2.6. Unmeasured layouts use the single-split path.
-constexpr int SelectSplits(std::string_view device, int heads, int kv, int dim,
-                           int capacity, int left) {
   if (device != "MetaX C550") return 1;
-  if (heads == 8 && (kv == 1 || kv == 2) && capacity == 4096) {
-    if (dim == 256 && left == 511) return 24;
-    if (dim == 512 && left == -1) return 8;
-  }
-  if (heads == 32 && capacity == 2048) {
-    if (dim == 256 && kv == 16 && left == 1023) return 12;
-    if (dim == 512 && kv == 4 && left == -1) return 3;
-  }
-  return 1;
-}
+  constexpr SplitBudget narrow{384, 24}, wide{96, 8};
 #else
-// No native static decode provider. Leave num_splits at the framework default.
-constexpr int SelectSplits(std::string_view, int, int, int, int, int) {
+  constexpr SplitBudget narrow{}, wide{};
+  (void)device;
   return 0;
-}
 #endif
+
+  if (heads <= 0 || kv <= 0 || heads % kv != 0 || capacity <= 0 ||
+      left < -1 || (dim != 256 && dim != 512))
+    return 1;
+
+  // Replay changes the device length. Use only the static upper bound on
+  // visible keys so capture, workspace sizing and replay agree. Compare
+  // before adding one because left may be INT_MAX.
+  const int span = left < 0 || left >= capacity ? capacity : left + 1;
+  constexpr int min_keys_per_split = 16;
+  const auto budget = dim == 256 ? narrow : wide;
+  return std::max(1, std::min({budget.limit, budget.target / heads,
+                               span / min_keys_per_split}));
+}
+
 }  // namespace infini::ops::native_flash
