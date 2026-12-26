@@ -7,6 +7,7 @@
 #include "data_type.h"
 #include "dispatcher.h"
 #include "native/cuda/kernel_commons.cuh"
+#include "native/cuda/ops/fusion_support.h"
 #include "native/cuda/ops/gemv_gelu_tanh_mul/kernel.cuh"
 #include "native/cuda/runtime_utils.h"
 
@@ -16,6 +17,12 @@ template <typename Backend>
 class CudaGemvGeluTanhMul : public GemvGeluTanhMul {
  public:
   using GemvGeluTanhMul::GemvGeluTanhMul;
+
+  static bool supports(const Tensor& x, const Tensor& gate, const Tensor& up,
+                       const Tensor& out) {
+    return fusion_support::Projection(x, gate, out) && up.IsContiguous() &&
+           fusion_support::Matches(x, up) && up.shape() == out.shape();
+  }
 
   void operator()(const Tensor input, const Tensor weight, const Tensor up,
                   Tensor out) const override {

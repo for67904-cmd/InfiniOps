@@ -81,7 +81,7 @@ __global__ void GemvGeluTanhMulKernel(const T* __restrict__ input,
     acc += s_x[idx] * Caster<kDev>::template Cast<float>(w_row[idx]);
   }
   for (int offset = 16; offset > 0; offset >>= 1) {
-    acc += __shfl_down_sync(0xffffffffu, acc, offset);
+    acc += __shfl_down_sync(0xffffffffu, acc, offset, 32);
   }
   if (lane == 0) {
     const T gate_t = Caster<kDev>::template Cast<T>(acc);
@@ -143,8 +143,8 @@ __global__ void GemvGateUpGeluTanhMulKernel(
     acc_up += xv * Caster<kDev>::template Cast<float>(up_row[idx]);
   }
   for (int offset = 16; offset > 0; offset >>= 1) {
-    acc_gate += __shfl_down_sync(0xffffffffu, acc_gate, offset);
-    acc_up += __shfl_down_sync(0xffffffffu, acc_up, offset);
+    acc_gate += __shfl_down_sync(0xffffffffu, acc_gate, offset, 32);
+    acc_up += __shfl_down_sync(0xffffffffu, acc_up, offset, 32);
   }
   if (lane == 0) {
     const T gate_t = Caster<kDev>::template Cast<T>(acc_gate);

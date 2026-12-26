@@ -53,7 +53,7 @@ __global__ void FusedDecodeAttentionKernel(
              Caster<kDev>::template Cast<TCompute>(k_row[d]);
     }
     for (int offset = 16; offset > 0; offset >>= 1) {
-      acc += __shfl_down_sync(0xffffffffu, acc, offset);
+      acc += __shfl_down_sync(0xffffffffu, acc, offset, 32);
     }
     if (lane == 0) {
       // Match the bf16 logits stored by the former QK^T GEMM.

@@ -8,6 +8,7 @@
 #include "dispatcher.h"
 #include "native/cuda/kernel_commons.cuh"
 #include "native/cuda/ops/fused_rms_norm_add_rms_norm/kernel.cuh"
+#include "native/cuda/ops/fusion_support.h"
 #include "native/cuda/runtime_utils.h"
 
 namespace infini::ops {
@@ -16,6 +17,15 @@ template <typename Backend>
 class CudaFusedRmsNormAddRmsNorm : public FusedRmsNormAddRmsNorm {
  public:
   using FusedRmsNormAddRmsNorm::FusedRmsNormAddRmsNorm;
+
+  static bool supports(const Tensor& x, const Tensor& residual,
+                       const Tensor& w1, const Tensor& w2, float, float, float,
+                       const Tensor& out) {
+    return fusion_support::Residual(x, residual) &&
+           fusion_support::Weight(x, w1) && fusion_support::Weight(x, w2) &&
+           fusion_support::Matches(x, out) && x.shape() == out.shape() &&
+           fusion_support::Rows(out) && out.data() != residual.data();
+  }
 
   void operator()(Tensor input, Tensor residual, Tensor weight1, Tensor weight2,
                   float epsilon1, float epsilon2, float scale,

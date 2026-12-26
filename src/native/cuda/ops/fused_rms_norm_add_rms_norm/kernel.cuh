@@ -13,9 +13,8 @@ namespace infini::ops {
 template <unsigned int block_size, Device::Type kDev, typename TCompute,
           typename TData>
 __global__ void FusedRmsNormAddRmsNormKernel(
-    const TData* __restrict__ input, int64_t stride_input,
-    TData* __restrict__ residual, int64_t stride_residual,
-    TData* __restrict__ out, int64_t stride_out,
+    const TData* input, int64_t stride_input, TData* __restrict__ residual,
+    int64_t stride_residual, TData* out, int64_t stride_out,
     const TData* __restrict__ weight1, const TData* __restrict__ weight2,
     size_t dim, float epsilon1, float epsilon2, float scale) {
   const TData* input_ptr = input + blockIdx.x * stride_input;

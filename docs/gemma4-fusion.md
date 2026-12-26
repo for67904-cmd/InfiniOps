@@ -1,6 +1,6 @@
 # Gemma 4 fused operators
 
-These are native CPU and NVIDIA implementations of operations composed in
+These CPU, NVIDIA, Mars and MetaX providers implement operations composed in
 Transformers 5.20.2. All reference names in the table are in
 `transformers/models/gemma4/modeling_gemma4.py`. The C++ declarations are in
 `src/base/<snake_case_name>.h`. The matching executable examples are in
@@ -61,5 +61,24 @@ suite. Include both NVIDIA rotary implementations when testing vision.
 python -m pytest -q -rs tests/test_{fused_add_rms_norm_scale,fused_decode_attention,fused_qkv_norm_rope_cache,fused_rms_norm_add,fused_rms_norm_add_rms_norm,gelu_tanh_and_mul,gelu_tanh_mul,gemv_gate_up_gelu_tanh_mul,gemv_gelu_tanh_mul,mul,softmax,rotary_embedding}.py --devices cpu nvidia
 ```
 
-This change adds no MetaX fusion implementation. Verify each backend
-independently before reporting hardware-specific performance.
+## Mars and MetaX
+
+Both backends reuse the CUDA-style kernel templates. The provider support
+checks run before submission. A successful probe does not by itself certify
+capture. The registered providers declare capture safety separately.
+
+- The activation and residual operations have fixed tensor arguments. GELU
+  can overwrite the gate. Chained RMSNorm can overwrite its first input,
+  while its residual must be distinct.
+- The two GEMV providers are callable using the operator's DefaultConfig
+  and support capture. They decline Config::Automatic() so model dispatch
+  retains the vendor BLAS reduction order followed by a fused activation.
+  The GEMV reduction changes BF16 logits and is not a bitwise substitute.
+- FusedDecodeAttention captures a fixed active span. A growing KV length
+  needs a device length input or a segmented replay cursor. QKV must write
+  complete step outputs when captured, with a separate dynamic slot writer.
+
+With a matching InfiniLM checkout and full Gemma 4 operator profile, run
+`xmake build test_gemma4_fusion_graph` and invoke the binary with `mars` or
+`metax`. The test uses BF16 and verifies eager execution plus three replays
+with changed input data. The separate static flash test covers QKV metadata.
