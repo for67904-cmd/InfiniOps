@@ -16,7 +16,7 @@ class Operator<FusedQkvNormRopeCache, Device::Type::kMars>
   using CudaFusedQkvNormRopeCache<
       Runtime<Device::Type::kMars>>::CudaFusedQkvNormRopeCache;
 
-  bool capture_safe() const override { return false; }
+  bool capture_safe() const override { return writes_full_outputs_; }
 };
 
 }  // namespace infini::ops

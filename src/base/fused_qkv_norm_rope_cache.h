@@ -109,6 +109,11 @@ class FusedQkvNormRopeCache : public Operator<FusedQkvNormRopeCache> {
     has_k_ = k.has_value();
     has_v_ = v.has_value();
     has_k_weight_ = k_weight.has_value();
+    // A captured scalar offset cannot follow a moving cache cursor. Only
+    // whole-output writes can be replayed with a separate slot writer.
+    writes_full_outputs_ = cache_pos == 0 &&
+                           (!k_cache || k_cache->size(1) == num_tokens_) &&
+                           (!v_cache || v_cache->size(1) == num_tokens_);
     if (k) {
       kv_heads_ = k->size(1);
       k_token_stride_ = k->stride(0);
@@ -161,6 +166,7 @@ class FusedQkvNormRopeCache : public Operator<FusedQkvNormRopeCache> {
   bool has_k_{false};
   bool has_v_{false};
   bool has_k_weight_{false};
+  bool writes_full_outputs_{false};
 
   int64_t q_token_stride_{0};
   int64_t q_head_stride_{0};

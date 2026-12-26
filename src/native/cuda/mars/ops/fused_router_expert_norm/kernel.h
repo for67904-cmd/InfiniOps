@@ -16,7 +16,7 @@ class Operator<FusedRouterExpertNorm, Device::Type::kMars>
   using CudaFusedRouterExpertNorm<
       Runtime<Device::Type::kMars>>::CudaFusedRouterExpertNorm;
 
-  bool capture_safe() const override { return false; }
+  bool capture_safe() const override { return true; }
 };
 
 }  // namespace infini::ops
